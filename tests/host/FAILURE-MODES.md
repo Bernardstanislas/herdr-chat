@@ -56,6 +56,7 @@ the test that has to catch it; "not covered" rows are known gaps
 |---|---|
 | Treating `agent_end` as done (retries, compaction follow it) | `lifecycle.test.ts` "an autonomous run": retry and compaction inside a run; phase stays working until settled |
 | A `handled` command leaves phase `working` forever | `dialogs.test.ts` "an extension command's dialog outside a run" |
+| An errored message before a successful auto-retry ends the run in `error` and bounces the follow-ups | `lifecycle.test.ts` "Pi auto-retries after an errored request": a recovered retry ends `done` and sends the held follow-up; a failed retry still ends `error` and returns it to the composer |
 | A missing `agent_settled` (lost or old Pi) hangs the chat | `lifecycle.test.ts` "a lost agent_settled": the get_state probe settles it |
 | A dialog racing the settle: dialog lost or status not `blocked` | `dialogs.test.ts` "an extension command's dialog outside a run": a dialog with no run; status `blocked`, answer still delivered |
 | A dialog's timeout: Pi resolves it but the card stays | `dialogs.test.ts` "a select and a confirm with a timeout": the confirm times out and disappears |
