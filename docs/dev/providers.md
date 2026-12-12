@@ -56,7 +56,7 @@ These are refined after the Claude and Codex research.
   - `tool_ended {callId, ok, output, images?, exitCode?, diff?}`;
   - `name` is mapped to a ToolDetail by a **shared** classifier (host/tools.ts). Each adapter brings its `tools` (a ToolMap, `host/providers/<agent>/tools.ts`): its names for the shared kinds (Pi `bash`/`read`/`edit`/…, Claude `Bash`/`Read`/`Edit`/`MultiEdit`/`Write`/`Grep`/`Glob`/`WebFetch`/`Task`, Codex `commandExecution`/`fileChange`/`mcpToolCall`/`webSearch`), and hooks for what only it sends (Codex's shell wrapper and parsed command actions, Claude's patch in its edit results). The shared code never names an agent.
 - **ask** (one shape for extension dialogs, permission prompts and questions): `ask {id, kind: "select"|"confirm"|"input"|"editor"|"permission", title, message?, options?, tool?: {name, args}, timeoutAt?}`, answered by the `dialog_answer` op. Permission asks render as an approval card: "Allow once / Always / Deny".
-- **decoration:** `status {key, text}`, `widget {key, placement, lines}`, `title {text}`, `notice {level, text}` (from the agent: extensions, hooks, system messages)
+- **decoration:** `status {key, text}`, `widget {key, placement, lines}`, `title {text}`, `notice {level, text}` (from the agent: extensions, hooks, system messages), `limits {limits[]}` (the account's usage limits, each report whole; `[]` clears them; protocol.md v3.11)
 - **session:** `session {id, file?, name?}`, `commands_changed` (the agent's commands changed after start: the core reads `commands()` again), `model {provider, id, name, reasoning, contextWindow}`, `thinking {level}`, `usage {contextTokens, contextWindow, cost}`, `compaction {phase, …}`, `retry {…}`
 - **lifecycle:** `exited {code, stderrTail}`
 
@@ -90,11 +90,27 @@ What else differs, from each agent's own mechanism, not from the chat:
 | | Pi | Claude Code | Codex | Antigravity | omp | Devin |
 |---|---|---|---|---|---|---|
 | Terminal utilities (`utilityCommand`) | login, settings, scoped-models | login, settings (`/config`) | login | none | none | none |
+| Usage limits (`limits`, below) | none: Pi has no limits of its own and reports none | `rate_limit_event`'s `unifiedWindows` | `account/rateLimits/updated` (the `codex` bucket only) | none: ACP reports no usage limits | none (ACP) | none (ACP) |
 | TUI commands (`tuiCommands`) | its built-ins RPC doesn't run (tree, export, share, session…) | its terminal-only commands (doctor, theme…) | its TUI's (init, status, review, diff, mcp…) | none | none (its own come over ACP) | none (its own come over ACP) |
 | Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error | none (the chat's lock only) | none (the chat's lock only) | its "already open in another process" error on load (`sessionBusy`) |
 | The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no | no | no |
 | Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) | the session file it has open, else the newest in its folder (the header's `cwd`) since it started | not offered: its sessions share one database (`sessions.db`), so no open file names the TUI's |
 | The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan | the same (ACP) | the same (ACP) |
+
+### Usage limits
+
+The footer's limits chip (`5h 12% · week 57%`) draws `state.limits`, which only the `limits` event fills.
+The chat never names an agent and never invents a number: an agent that reports nothing shows no chip.
+Pi reports nothing: it has no limits of its own, and no Pi or provider contract reports them.
+Antigravity, omp, Devin and any other ACP agent report nothing, since ACP has no usage report.
+To add limits to an adapter, map the agent's own report to `UsageLimit[]` (`host/providers/types.ts`):
+- `label` is what the person reads (`5h`, `week`), so it must be short;
+- `usedPercent` is a percentage (it may pass 100), never clamped;
+- `resetsAt` is ms since the epoch, or null;
+- `id` is the agent's name for the window, for tests and logs; the chat never reads it.
+
+Emit `{type: "limits", limits}` with every window the agent reports, each time it reports them: each report replaces the last, and `[]` clears it.
+A report that doesn't carry windows emits nothing, so the last report stays.
 
 ## Process (one host process per chat)
 

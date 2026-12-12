@@ -419,6 +419,32 @@ if want v3 || want claude; then
 
   step "claude: a finished plan, then the next message"
   plan_done strip-claude-done
+
+  step "claude: settings.json \"cost\": false hides the cost in a new chat; the usage limits show after an answer"
+  settings_save
+  settings_set cost false
+  CHAT=$(open_chat_p claude claude e2e)
+  ready
+  send_text "usage limits please"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1].get(\"len\")")" = 16 ]' "the answer (\"Limits reported.\")" 15
+  if needs_frames "the footer's limits, no cost (drawn)"; then
+    expect '[ "$(d "\"limits\" in d[\"footerChips\"] and \"cost\" not in d[\"footerChips\"]")" = true ]' "the footer shows the limits and no cost ($(d 'd["footerChips"]'))" 5
+    expect '[ "$(d "d[\"footerLimits\"][\"tip\"].startswith(\"Usage limits from Claude Code · 5h: 12% used, resets \")")" = true ]' "its tooltip says where they come from and when they reset ($(d 'd["footerLimits"]'))" 5
+  fi
+  shot v3-7-claude-limits-no-cost 0.4
+
+  step "claude: settings.json \"limits\": false hides the usage limits in a new chat"
+  settings_set cost
+  settings_set limits false
+  CHAT=$(open_chat_p claude claude e2e)
+  ready
+  send_text "usage limits please"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1].get(\"len\")")" = 16 ]' "the answer (\"Limits reported.\")" 15
+  expect '[ "$(d "d[\"limits\"] is not None")" = true ]' "the host has the limits" 5
+  if needs_frames "the footer without limits (drawn)"; then
+    expect '[ "$(d "\"limits\" not in d[\"footerChips\"] and \"cost\" in d[\"footerChips\"]")" = true ]' "no limits chip, the cost back ($(d 'd["footerChips"]'))" 5
+  fi
+  settings_restore
 fi
 
 # --- Codex (real host, fake-codex) ---------------------------------------------------------
@@ -646,6 +672,14 @@ PY
 
   step "codex: a finished plan, then the next message"
   plan_done strip-codex-done
+
+  step "codex: the account's usage limits show under the composer after an answer"
+  send_text "usage limits please"
+  expect '[ "$(phase)" = idle ] && [ "$(d "d[\"items\"][-1].get(\"len\")")" = 16 ]' "the answer (\"Limits reported.\")" 15
+  if needs_frames "the footer's limits (drawn)"; then
+    expect '[ "$(d "\"limits\" in d[\"footerChips\"]")" = true ]' "the footer shows the limits ($(d 'd["footerChips"]'))" 5
+  fi
+  shot v3-8-codex-limits 0.4
 fi
 
 # --- LIVE=1 PROVIDER=claude|codex: the real agent, through the launcher --------------------

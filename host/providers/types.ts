@@ -200,6 +200,8 @@ export type NormalizedEvent = Common &
     | { type: "editor_text"; text: string | null }
     /** `once: "run"`: at most one such notice per run. */
     | { type: "notice"; level: NoticeItem["level"]; source: NoticeItem["source"]; text: string; once?: "run" }
+    /** The account's usage limits, all of them as reported now (replaces the last report; [] = none). */
+    | { type: "limits"; limits: UsageLimit[] }
 
     // ---- session
     /** Omitted fields are unchanged. `file` is what the session lock and hand-off use. */
@@ -255,6 +257,14 @@ export type SessionSource =
   | { kind: "files"; files(current: string | null, scope: SessionScope): string[]; describe(path: string): SessionInfo | null }
   | { kind: "agent"; list(scope: SessionScope): Promise<SessionInfo[]> };
 export type UsageInfo = { contextTokens: number | null; contextWindow: number | null; percent: number | null; cost: number | null };
+/**
+ * One of the account's usage limits (a subscription's rate-limit window), as
+ * the agent last reported it. `label` is what the chat shows ("5h", "week").
+ * `usedPercent` can pass 100 (usage that legitimately ran past the cap).
+ * `resetsAt`: when the window starts over (ms since the epoch), null when unknown.
+ * `id` is the agent's name for the window (tests, logs): the chat never reads it.
+ */
+export type UsageLimit = { id: string; label: string; usedPercent: number; resetsAt: number | null };
 
 /** Errors from commands. `agentExited`: the agent went away before answering (the exit is reported separately). */
 export class AgentError extends Error {

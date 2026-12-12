@@ -1,6 +1,38 @@
 {
  "turns": [
   {
+   "match": "usage limits",
+   "once": false,
+   "steps": [
+    {
+     "emit": {
+      "type": "rate_limit_event",
+      "rate_limit_info": {
+       "status": "allowed",
+       "resetsAt": 4102466400,
+       "rateLimitType": "seven_day",
+       "isUsingOverage": false,
+       "unifiedWindows": {
+        "five_hour": {
+         "utilization": 0.12,
+         "resetsAt": 4102444800,
+         "status": "allowed"
+        },
+        "seven_day": {
+         "utilization": 0.57,
+         "resetsAt": 4102466400,
+         "status": "allowed"
+        }
+       }
+      }
+     }
+    },
+    {
+     "text": "Limits reported."
+    }
+   ]
+  },
+  {
    "match": "slow start",
    "once": false,
    "startMs": 6000,

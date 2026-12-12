@@ -124,6 +124,7 @@ cleanup() {
   cp -R "$STATE" "$ART/final/herdr-chat" 2>/dev/null
   cp "$HERDR_APP_HOME/keys.json" "$ART/final/" 2>/dev/null
   cp "$BASE/app.log" "$ART/app.log" 2>/dev/null
+  settings_restore # a step that failed mid-way doesn't leave its settings (the artifact above keeps them)
   if [ -n "${E2E_KEEP_BASE:-}" ]; then echo "kept $BASE"; else rm -rf "$BASE"; fi
   echo "artifacts: $ART"
 }
@@ -131,6 +132,25 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 # --- helpers ---------------------------------------------------------------------
+# The person's settings.json ($STATE/settings.json, README "Configuration") for a step:
+# settings_save first, settings_set <key> <json value> (no value: the key removed), then
+# settings_restore. cleanup restores too, so a step that fails never leaves them behind.
+SETTINGS_SAVED=
+settings_save() { SETTINGS_SAVED="$BASE/settings.saved.json"; cp "$STATE/settings.json" "$SETTINGS_SAVED"; }
+settings_set() {
+  python3 - "$STATE/settings.json" "$1" "${2-}" <<'EOF'
+import json, sys
+p, k, v = sys.argv[1:4]
+s = json.load(open(p))
+if v: s[k] = json.loads(v)
+else: s.pop(k, None)
+json.dump(s, open(p, "w"), indent=1)
+EOF
+}
+settings_restore() {
+  [ -n "$SETTINGS_SAVED" ] && [ -f "$SETTINGS_SAVED" ] || return 0
+  mv "$SETTINGS_SAVED" "$STATE/settings.json"; SETTINGS_SAVED=
+}
 PASSES=0 SKIPS=0 BYCMD=0 BYCMD_NEXT=
 step() { printf '\n== %s\n' "$*" | tee -a "$LOG"; }
 # A key the window dropped was done by the mod's command instead (by_command):

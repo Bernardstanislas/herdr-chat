@@ -377,6 +377,28 @@
    ]
   },
   {
+   "match": "usage limits",
+   "once": false,
+   "steps": [
+    {
+     "emit": {
+      "method": "account/rateLimits/updated",
+      "params": {
+       "rateLimits": {
+        "limitId": "codex",
+        "limitName": null,
+        "primary": { "usedPercent": 12, "windowDurationMins": 300, "resetsAt": 4102444800 },
+        "secondary": { "usedPercent": 57, "windowDurationMins": 10080, "resetsAt": 4102466400 }
+       }
+      }
+     }
+    },
+    {
+     "text": "Limits reported."
+    }
+   ]
+  },
+  {
    "match": "start a new list",
    "once": false,
    "steps": [
