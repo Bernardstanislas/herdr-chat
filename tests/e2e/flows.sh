@@ -548,6 +548,7 @@ EOF2
   step "paste: ✕ on the pending chip: no chip comes back, and the file the host saves after is removed"
   N0=$(attachments)
   paste
+  until_ '[ "$(pending)" = 1 ]' 2 || fail "a pending chip"
   cmd "click:chip-x:0"
   [ "$(chips)" = 0 ] && ok "✕ took the pending chip" || fail "chips $(d 'd["composer"]["chips"]')"
   sleep 4
