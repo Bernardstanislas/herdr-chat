@@ -1,4 +1,4 @@
-// Pure translation of ACP `session/update` notifications (Antigravity, omp) into
+// Pure translation of ACP `session/update` notifications (Antigravity, omp, Devin) into
 // herdr-chat NormalizedEvents, used for both live runs and `session/load` replay.
 import type {
   AssistantBlock,
@@ -11,6 +11,14 @@ import type {
 import { num, str } from "../../tools.ts";
 
 type Rec = Record<string, any>;
+
+/** Rewrites an agent's reply text as it streams. `push` returns what can show now; `flush`, at the block's end, the rest. */
+export type TextFilter = { push(text: string): string; flush(): string };
+
+/** What an agent adds to ACP's tool calls its own way (its `_meta`): its name for the tool, a call the person declined. */
+export type ToolMeta = (u: Rec) => { name?: string; declined?: boolean };
+
+export type MapperOptions = { toolMeta?: ToolMeta; replyText?: () => TextFilter };
 
 /** Extract text and image blocks from ACP tool_call_update `content` and `rawOutput`. */
 export function extractToolOutput(u: Rec): { output: string; images: ImageBlock[] } {
@@ -80,19 +88,29 @@ export function mapUsage(raw: unknown): Usage | undefined {
 }
 
 /** A finished tool call (`status` completed, failed or cancelled = declined), from a tool_call or its update. */
-function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }): NormalizedEvent {
-  const exitCode = typeof u.rawOutput?.exit_code === "number" ? u.rawOutput.exit_code : undefined;
+function toolEnded(u: Rec, status: string, callId: string, name: string, args: unknown, out: { output: string; images: ImageBlock[] }, declined: boolean): NormalizedEvent {
+  // A shell's exit code: in its raw output, or as the terminal extension's `_meta.terminal_exit`.
+  const exitCode = num(u.rawOutput?.exit_code) ?? num(u._meta?.terminal_exit?.exit_code);
+  const result = u.rawOutput !== undefined ? u.rawOutput : exitCode !== undefined ? { exit_code: exitCode } : undefined;
   return {
     type: "tool_ended",
     callId,
     name,
     args,
     isError: status === "failed" || (exitCode !== undefined && exitCode !== 0),
-    ...(status === "cancelled" ? { declined: true } : {}),
+    ...(status === "cancelled" || declined ? { declined: true } : {}),
     output: out.output,
     ...(out.images.length ? { images: out.images } : {}),
-    ...(u.rawOutput !== undefined ? { result: u.rawOutput } : {}),
+    ...(result !== undefined ? { result } : {}),
   };
+}
+
+/** A tool call's arguments: its raw input, else the file it works on (`locations`), as a read names only that. */
+function toolArgs(u: Rec): unknown {
+  const raw = u.args ?? u.rawInput;
+  if (raw && (typeof raw !== "object" || Object.keys(raw).length)) return raw;
+  const path = str(u.locations?.[0]?.path);
+  return path ? { path } : raw;
 }
 
 function mapPlanStatus(status: unknown): PlanStep["status"] {
@@ -102,6 +120,8 @@ function mapPlanStatus(status: unknown): PlanStep["status"] {
 }
 
 export class AcpMapper {
+  private opts: MapperOptions;
+  private text: TextFilter | null;
   private inAssistant = false;
   private nextIndex = 0;
   private openBlock: { index: number; kind: "text" | "thinking" } | null = null;
@@ -110,7 +130,19 @@ export class AcpMapper {
   private pendingUser: { text: string; images: ImageBlock[] } | null = null;
   private turnStartAt: number | null = null;
 
+  /** A tool call seen in this turn: its name and arguments (a permission ask that names only its id). */
+  tool(callId: string): { name: string; args: unknown } | undefined {
+    const t = this.toolsSeen.get(callId);
+    return t ? { name: t.name, args: t.args } : undefined;
+  }
+
+  constructor(opts: MapperOptions = {}) {
+    this.opts = opts;
+    this.text = opts.replyText?.() ?? null;
+  }
+
   reset(): void {
+    this.text = this.opts.replyText?.() ?? null;
     this.inAssistant = false;
     this.nextIndex = 0;
     this.openBlock = null;
@@ -133,8 +165,13 @@ export class AcpMapper {
   private closeOpenBlock(out: NormalizedEvent[]): void {
     if (!this.openBlock) return;
     const { index, kind } = this.openBlock;
-    this.openBlock = null;
     const blk = this.blocks[index];
+    const rest = kind === "text" ? this.text?.flush() : "";
+    if (rest && blk?.type === "text") {
+      blk.text += rest;
+      out.push({ type: "assistant_delta", index, kind, delta: rest });
+    }
+    this.openBlock = null;
     out.push({
       type: "assistant_block_end",
       index,
@@ -219,18 +256,21 @@ export class AcpMapper {
       case "agent_message_chunk": {
         const blockKind = kind === "agent_thought_chunk" ? "thinking" : "text";
         const c = u.content as Rec | undefined;
-        const delta = c?.type === "text" && typeof c.text === "string" ? c.text : "";
-        if (!delta) break;
+        const raw = c?.type === "text" && typeof c.text === "string" ? c.text : "";
+        if (!raw) break;
         this.ensureAssistant(out);
         if (this.openBlock && this.openBlock.kind !== blockKind) {
           this.closeOpenBlock(out);
         }
+        // The block opens on the chunk even when the filter holds all of it back: its end flushes what was held.
+        const delta = blockKind === "text" && this.text ? this.text.push(raw) : raw;
         if (!this.openBlock) {
           const index = this.nextIndex++;
           this.openBlock = { index, kind: blockKind };
           this.blocks[index] = { type: blockKind, text: "" };
           out.push({ type: "assistant_block_start", index, kind: blockKind });
         }
+        if (!delta) break;
         const blk = this.blocks[this.openBlock.index];
         if (blk && (blk.type === "text" || blk.type === "thinking")) blk.text += delta;
         out.push({ type: "assistant_delta", index: this.openBlock.index, kind: blockKind, delta });
@@ -241,8 +281,9 @@ export class AcpMapper {
         this.ensureAssistant(out);
         this.closeOpenBlock(out);
         const callId = str(u.toolCallId) ?? `call_${this.nextIndex}`;
-        const name = str(u.name) ?? str(u.title) ?? "tool";
-        const args = u.args ?? u.rawInput ?? {};
+        const meta = this.opts.toolMeta?.(u) ?? {};
+        const name = meta.name ?? str(u.name) ?? str(u.title) ?? "tool";
+        const args = toolArgs(u) ?? {};
         const index = this.nextIndex++;
         this.blocks[index] = { type: "toolCall", callId, name, args };
         this.toolsSeen.set(callId, { name, args, ended: false });
@@ -251,7 +292,7 @@ export class AcpMapper {
         const status = str(u.status);
         if (status === "completed" || status === "failed" || status === "cancelled") {
           this.toolsSeen.get(callId)!.ended = true;
-          out.push(toolEnded(u, status, callId, name, args, extractToolOutput(u)));
+          out.push(toolEnded(u, status, callId, name, args, extractToolOutput(u), !!meta.declined));
         }
         break;
       }
@@ -260,8 +301,10 @@ export class AcpMapper {
         const callId = str(u.toolCallId);
         if (!callId) break;
         const prev = this.toolsSeen.get(callId);
-        const name = str(u.name) ?? prev?.name ?? str(u.title) ?? "tool";
-        const args = u.args ?? u.rawInput ?? prev?.args;
+        const meta = this.opts.toolMeta?.(u) ?? {};
+        const name = meta.name ?? str(u.name) ?? prev?.name ?? str(u.title) ?? "tool";
+        // An update without input keeps the call's own (its `locations` may name only a file it touched).
+        const args = prev ? (u.args ?? u.rawInput ?? prev.args) : toolArgs(u);
         if (!prev) {
           this.ensureAssistant(out);
           this.closeOpenBlock(out);
@@ -277,7 +320,7 @@ export class AcpMapper {
           const entry = this.toolsSeen.get(callId)!;
           if (entry.ended) break;
           entry.ended = true;
-          out.push(toolEnded(u, status, callId, name, args, { output, images }));
+          out.push(toolEnded(u, status, callId, name, args, { output, images }, !!meta.declined));
         } else if (output) {
           out.push({ type: "tool_progress", callId, name, args, output });
         }

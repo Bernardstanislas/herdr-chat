@@ -6,7 +6,7 @@
 //
 //   {
 //     "env": {"KEY": "value"},                  every agent's environment
-//     "<agent>": {                              pi, claude, codex, agy, omp
+//     "<agent>": {                              pi, claude, codex, agy, omp, devin
 //       "command": "/path/to/agent",            instead of what install found
 //       "args": ["--model", "…"],               after the agent's own arguments
 //       "env": {"KEY": "value"},                this agent's environment

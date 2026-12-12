@@ -1,7 +1,7 @@
 # Multiple agents, one chat UI
 
 Goal: the same chat UI (mod `chat`) for **Pi, Claude Code, Codex,
-Antigravity and omp**, then others. The rule: nothing provider-specific is hard-coded outside an adapter
+Antigravity, omp and Devin**, then others. The rule: nothing provider-specific is hard-coded outside an adapter
 (`host/providers/<agent>/`); the core and the mod read capabilities and the
 adapter's answers. The ids and names are listed once on each side:
 `host/providers/index.ts` (the host) and `herdr-app/mods/chat/util.js` (the mod; a mod
@@ -21,11 +21,15 @@ host core (provider-neutral)
    ├── host/providers/codex/    Codex app-server JSON-RPC (see research)
    ├── host/providers/acp/      any ACP agent (`<agent> acp`, JSON-RPC 2.0; host/providers/jsonrpc.ts, shared with Codex)
    ├── host/providers/agy/        Antigravity `agy acp`: an ACP profile (its sessions, its TUI, its tools)
-   └── host/providers/omp/        omp (oh-my-pi) `omp acp`: an ACP profile
+   ├── host/providers/omp/        omp (oh-my-pi) `omp acp`: an ACP profile
+   └── host/providers/devin/      Devin CLI `devin acp`: an ACP profile
 ```
 
 An agent that speaks ACP is a profile of the one ACP adapter (`AcpProfile` in `acp/adapter.ts`): its name,
-where its sessions live, its TUI's argv, its tools, whether it reports cost. What ACP says is read the ACP way
+where its sessions live, its TUI's argv, its tools, whether it reports cost, and its own hooks: its `_meta` on tool
+calls (`toolMeta`: its name for the tool, a declined call), a rewrite of its reply text as it streams (`replyText`:
+Devin's `<ref_file/>` tags as links), and the load error that means another process has the session
+(`sessionBusy`). What ACP says is read the ACP way
 for all of them: a config option is found by its id or its category (`model`, `thought_level`, `mode`) and set
 by the agent's own id for it, and commands an agent sends after its session opened reach the menu
 (`commands_changed`).
@@ -69,28 +73,28 @@ These are refined after the Claude and Codex research.
 
 ### Capabilities (in `ChatState.capabilities`, the mod adapts)
 
-| capability | Pi | Claude Code | Codex | Antigravity | omp |
-|---|---|---|---|---|---|
-| `steer`, `followUp` | yes | yes | yes | no (the host holds mid-run messages) / yes | no (as Antigravity; omp's `_session/steering` is untested) / yes |
-| `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels | its `thinking` option's levels (off, auto, the model's) |
-| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto (+ Bypass when the user opted in: settings default to it, or `claude.args` carry the bypass flag) | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan | yes: Default, Plan |
+| capability | Pi | Claude Code | Codex | Antigravity | omp | Devin |
+|---|---|---|---|---|---|---|
+| `steer`, `followUp` | yes | yes | yes | no (the host holds mid-run messages) / yes | no (as Antigravity; omp's `_session/steering` is untested) / yes | no (as Antigravity) / yes |
+| `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels | its `thinking` option's levels (off, auto, the model's) | none |
+| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto (+ Bypass when the user opted in: settings default to it, or `claude.args` carry the bypass flag) | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan | yes: Default, Plan | yes: its modes (Code, Ask, Plan, Bypass…), from its session |
 | `extensionUi` (statuses, widgets) | yes | no | no | no | no |
-| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no | no / no |
-| `rename`, `fork` | yes | yes | yes | no | no (ACP's session/fork copies a whole session; /fork needs a message to fork before) |
-| `images` | per model | yes | per model | yes | yes |
-| `cost` | yes | yes | no (tokens only) | no (tokens only) | yes (`usage_update.cost`) |
-| `tui` | yes | yes | yes | yes (`agy --conversation <id>`) | yes (`omp --resume <id>`) |
+| `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no | no / no | no / no |
+| `rename`, `fork` | yes | yes | yes | no | no (ACP's session/fork copies a whole session; /fork needs a message to fork before) | no |
+| `images` | per model | yes | per model | yes | yes | as its `promptCapabilities.image` says |
+| `cost` | yes | yes | no (tokens only) | no (tokens only) | yes (`usage_update.cost`) | no (tokens only) |
+| `tui` | yes | yes | yes | yes (`agy --conversation <id>`) | yes (`omp --resume <id>`) | yes (`devin --resume <id>`) |
 
 What else differs, from each agent's own mechanism, not from the chat:
 
-| | Pi | Claude Code | Codex | Antigravity | omp |
-|---|---|---|---|---|---|
-| Terminal utilities (`utilityCommand`) | login, settings, scoped-models | login, settings (`/config`) | login | none | none |
-| TUI commands (`tuiCommands`) | its built-ins RPC doesn't run (tree, export, share, session…) | its terminal-only commands (doctor, theme…) | its TUI's (init, status, review, diff, mcp…) | none | none (its own come over ACP) |
-| Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error | none (the chat's lock only) | none (the chat's lock only) |
-| The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no | no |
-| Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) | the session file it has open, else the newest in its folder (the header's `cwd`) since it started |
-| The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan | the same (ACP) |
+| | Pi | Claude Code | Codex | Antigravity | omp | Devin |
+|---|---|---|---|---|---|---|
+| Terminal utilities (`utilityCommand`) | login, settings, scoped-models | login, settings (`/config`) | login | none | none | none |
+| TUI commands (`tuiCommands`) | its built-ins RPC doesn't run (tree, export, share, session…) | its terminal-only commands (doctor, theme…) | its TUI's (init, status, review, diff, mcp…) | none | none (its own come over ACP) | none (its own come over ACP) |
+| Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error | none (the chat's lock only) | none (the chat's lock only) | its "already open in another process" error on load (`sessionBusy`) |
+| The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no | no | no |
+| Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) | the session file it has open, else the newest in its folder (the header's `cwd`) since it started | not offered: its sessions share one database (`sessions.db`), so no open file names the TUI's |
+| The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan | the same (ACP) | the same (ACP) |
 
 ## Process (one host process per chat)
 
@@ -106,9 +110,9 @@ What else differs, from each agent's own mechanism, not from the chat:
   restarts and the update question all act on that one. Its orphan sweep ends
   a chat's other host terminals (a second host from before the claim).
 - **Launcher:** ⌘I opens `new-chat`, which offers each agent install found.
-- The provider is a chat prop: `{chat, cwd, provider}`. The host gets it as `serve --provider pi|claude|codex|agy|omp`.
+- The provider is a chat prop: `{chat, cwd, provider}`. The host gets it as `serve --provider pi|claude|codex|agy|omp|devin`.
 - The registry records it, so reopening uses the same provider.
-- The Herdr agent status (OSC 7501) reports `app=pi|claude|codex|antigravity|omp` (the registry's `herdrApp`, else the id), so Herdr shows the right icon.
+- The Herdr agent status (OSC 7501) reports `app=pi|claude|codex|antigravity|omp|devin` (the registry's `herdrApp`, else the id), so Herdr shows the right icon.
 
 ## Adding an agent
 

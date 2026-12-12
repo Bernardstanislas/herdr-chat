@@ -1,9 +1,9 @@
-// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp.
+// An agent that speaks ACP (`<agent> acp`: JSON-RPC 2.0 over stdio, one per chat): Antigravity, omp, Devin.
 // Uses the person's own CLI and login; streams text and thinking, tool cards, interactive permissions,
 // model/effort/mode pickers, /resume via session/list + session/load, images, and /tui. What differs per
 // agent (its name, where its sessions live, its TUI's argv, its tools) is its AcpProfile.
 import { AcpProcess, AcpRpcError, type RequestId } from "./rpc.ts";
-import { AcpMapper, mapStopReason, mapUsage } from "./mapper.ts";
+import { AcpMapper, mapStopReason, mapUsage, type TextFilter, type ToolMeta } from "./mapper.ts";
 import { agentEnv } from "../env.ts";
 import { num, str, type ToolMap } from "../../tools.ts";
 import { AgentError } from "../types.ts";
@@ -61,6 +61,12 @@ export type AcpProfile = {
   tuiArgs(id: string): string[];
   /** The person's own defaults the agent's ACP mode doesn't apply itself, applied to a new session. */
   defaults?(): { model?: string; agentMode?: string };
+  /** What the agent says about a tool call in its own `_meta` (its name for the tool, a declined call). */
+  toolMeta?: ToolMeta;
+  /** A rewrite of its reply text as it streams (its own markup shown as Markdown), one per turn. */
+  replyText?(): TextFilter;
+  /** A session/load error that means another process has the session open (the chat shows the conflict). */
+  sessionBusy?: RegExp;
 };
 
 type PendingAsk = { rpcId: RequestId; optionIds: Set<string> };
@@ -93,7 +99,7 @@ export class AcpAdapter implements ProviderAdapter {
   private profile: AcpProfile;
   private proc: AcpProcess | null = null;
   private host: AdapterHost | null = null;
-  private mapper = new AcpMapper();
+  private mapper: AcpMapper;
 
   private sessionId: string | null = null;
   private configOptions: Rec[] = [];
@@ -129,6 +135,7 @@ export class AcpAdapter implements ProviderAdapter {
     this.name = profile.name;
     this.tools = profile.tools;
     this.availableModes = profile.permissionModes;
+    this.mapper = new AcpMapper({ toolMeta: profile.toolMeta, replyText: profile.replyText });
     // No steers: ACP runs one prompt per session at a time, so the host holds what is sent mid-run until it settles.
     this.capabilities = {
       steer: false,
@@ -267,6 +274,18 @@ export class AcpAdapter implements ProviderAdapter {
     }
   }
 
+  /**
+   * /new or /resume while a run is on: the run ends here, aborted, as the core waits for it to settle. Its prompt's
+   * late reply then settles nothing (resetRunState moves promptGen on).
+   */
+  private dropRun(): void {
+    if (!this.activePrompt) return;
+    this.emitAll(this.mapper.finishTurn({ stopReason: "aborted", model: this.modelRef() }));
+    this.emit({ type: "turn_end" });
+    this.emit({ type: "run_settled", aborted: true });
+    this.resetRunState();
+  }
+
   private resetRunState(): void {
     this.activePrompt = false;
     this.promptGen++;
@@ -348,6 +367,8 @@ export class AcpAdapter implements ProviderAdapter {
 
     const version = str(init?.agentInfo?.version) ?? null;
     this.emit({ type: "version", version });
+    // ACP's promptCapabilities: images only where the agent takes them.
+    if (init?.agentCapabilities?.promptCapabilities?.image === false) this.emit({ type: "capabilities", capabilities: { images: false } });
 
     if (session) {
       const hasHistory = await this.openExistingSession(p, session);
@@ -358,6 +379,7 @@ export class AcpAdapter implements ProviderAdapter {
   }
 
   private async openNewSession(p: AcpProcess): Promise<void> {
+    this.dropRun();
     this.mapper.reset();
     this.resetRunState();
     this.loadedHistory = [];
@@ -418,6 +440,7 @@ export class AcpAdapter implements ProviderAdapter {
     const sessionId = this.profile.sessionIdOf(sessionRef);
     const name = this.titles.get(sessionId) ?? null;
     const prevSessionId = this.sessionId;
+    this.dropRun();
     this.sessionId = sessionId;
     this.mapper.reset();
     this.resetRunState();
@@ -440,6 +463,9 @@ export class AcpAdapter implements ProviderAdapter {
     } catch (e) {
       this.sessionId = prevSessionId;
       this.replayBuffer = null;
+      if (this.profile.sessionBusy?.test(errText(e))) {
+        throw new AgentError(`This ${this.name} session is open in another ${this.name} process. Close it there, then use /reload.`, false, true);
+      }
       throw e;
     }
   }
@@ -536,8 +562,10 @@ export class AcpAdapter implements ProviderAdapter {
         );
       }
       this.asks.set(askId, { rpcId, optionIds: new Set(choices.map((c) => c.id)) });
-      const toolName = str(tc.name) ?? str(tc.title);
-      const toolArgs = tc.args ?? tc.rawInput;
+      // An ask may name its call only by id (Devin): the call's card says what it is.
+      const seen = str(tc.toolCallId) ? this.mapper.tool(tc.toolCallId) : undefined;
+      const toolName = this.profile.toolMeta?.(tc).name ?? str(tc.name) ?? seen?.name ?? str(tc.title);
+      const toolArgs = tc.args ?? tc.rawInput ?? seen?.args;
       const ask: Ask = {
         id: askId,
         kind: "permission",
@@ -708,12 +736,17 @@ export class AcpAdapter implements ProviderAdapter {
     const sessionId = this.requireSession();
     const opt = this.configOpt("model");
     if (opt && Array.isArray(opt.options) && opt.options.some((o: Rec) => o?.value === id)) {
-      const res = await this.setConfigOption(proc, sessionId, "model", id);
-      if (Array.isArray(res?.configOptions)) {
-        this.configOptions = res.configOptions;
+      try {
+        const res = await this.setConfigOption(proc, sessionId, "model", id);
+        if (Array.isArray(res?.configOptions)) this.configOptions = res.configOptions;
+        else opt.currentValue = id;
         this.emitConfigState();
+        return;
+      } catch (e) {
+        // An agent without session/set_config_option (-32601): the older session/set_model below.
+        if (!(e instanceof AcpRpcError) || e.code !== -32601) throw e;
+        opt.currentValue = id;
       }
-      return;
     }
     await proc.request("session/set_model", { sessionId, modelId: id }, 15_000);
     this.currentModelId = id;

@@ -1,9 +1,9 @@
 // The sub-agents note in each agent's own instruction file: Pi's AGENTS.md,
 // Claude Code's CLAUDE.md, Codex's AGENTS.md, omp's AGENTS.md. It tells an agent that runs in
-// Herdr to start its Pi, Claude Code, Codex, Antigravity or omp sub-agents with the hc
-// templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat, omp-chat), so the
-// person can open them as chats. (Antigravity gets no note of its own: where agy
-// reads instructions from isn't settled, so only the other agents learn of agy-chat.)
+// Herdr to start its Pi, Claude Code, Codex, Antigravity, omp or Devin sub-agents with the hc
+// templates install.sh writes (pi-chat, claude-chat, codex-chat, agy-chat, omp-chat, devin-chat), so the
+// person can open them as chats. (Antigravity and Devin get no note of their own: where they
+// read instructions from isn't settled, so only the other agents learn of agy-chat and devin-chat.)
 //
 // The note is one block between marker lines. A file is written only for an
 // agent whose config folder exists (created when missing). Install again
@@ -26,8 +26,8 @@ export const END = "<!-- herdr-chat:subagents end -->";
 export const BLOCK = [
   BEGIN,
   "## Sub-agents in Herdr",
-  'To start a Pi, Claude Code, Codex, Antigravity or omp sub-agent, run `hc run --bg --name <name> pi-chat "<task>"` (or `claude-chat`, `codex-chat`, `agy-chat`, `omp-chat`), so the person can open it as a chat.',
-  "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`, `-- omp`) only when you need its terminal UI.",
+  'To start a Pi, Claude Code, Codex, Antigravity, omp or Devin sub-agent, run `hc run --bg --name <name> pi-chat "<task>"` (or `claude-chat`, `codex-chat`, `agy-chat`, `omp-chat`, `devin-chat`), so the person can open it as a chat.',
+  "Use `hc run --bg --name <name> -- pi` (or `-- claude`, `-- codex`, `-- agy`, `-- omp`, `-- devin`) only when you need its terminal UI.",
   "Everything else is the same: `hc send`, `hc wait`, `hc read` and `hc kill` by name.",
   END,
 ].join("\n") + "\n";

@@ -21,7 +21,7 @@ Herdr tab
 - Runs in a herdr-core terminal, so it keeps running when the window closes,
   and Herdr lists it as an agent: status, notifications, `hc send`, `hc read`.
 - A provider-neutral core (`chat.ts`, `timeline.ts`, `commands.ts`) sits on
-  one adapter per agent (`host/providers/pi|claude|codex|agy|omp/`; Antigravity and omp share `acp/`). An adapter turns
+  one adapter per agent (`host/providers/pi|claude|codex|agy|omp|devin/`; Antigravity, omp and Devin share `acp/`). An adapter turns
   its agent's protocol into normalized events; the core turns those into the
   same timeline for every agent. The seam is
   [`host/providers/types.ts`](../../host/providers/types.ts); the design is
@@ -94,7 +94,7 @@ the row under the parent is.
 ## Continue as chat
 
 `chat-menu` offers **Continue as chat** on an agent's TUI (Herdr reports the
-agent: Pi, Claude Code, Codex, Antigravity or omp) that is idle or done. `new-chat`
+agent: Pi, Claude Code, Codex, Antigravity or omp; not Devin, below) that is idle or done. `new-chat`
 asks the host for the TUI's process and the session it has open,
 `herdr-chat-host tui-session --provider <agent> --terminal <hc get json>`.
 The process (`host/providers/tui.ts` `tuiProcess`) is the foreground when
@@ -127,6 +127,8 @@ finds the session its own way (`host/providers/<agent>/tui.ts`):
 - **omp:** the session file the TUI's process tree has open
   (`~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl`), else the newest one
   whose header's `cwd` is the TUI's folder, written since it started.
+- **Devin:** not offered (the menu shows the item disabled, "Not for Devin"). Devin keeps
+  every session in one database, so no open file says which one its TUI has.
 
 Then:
 
