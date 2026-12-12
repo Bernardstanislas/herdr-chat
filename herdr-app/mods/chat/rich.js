@@ -13,6 +13,7 @@ import { SPACE } from "./space.js";
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
 export const LINE_H = 19;
+export const OUT_LINE_H = LINE_H - 1; // a tool's output (outputTail, codeview.js OutputView)
 
 // `onLink(url, cx)`: a click on a link in it (the chat's openLink: a web page, or a local file in the editor).
 export function prose(id, text, onLink) {
@@ -173,24 +174,25 @@ function mermaid(key, b, c) {
     .when(src, (e) => e.child(div().border_t_1().border_color(c.line).child(codeCard(`${key}:src`, "mermaid", b.source ?? "", null, false, c))));
 }
 
-// Styled lines (tool output, file excerpts) in a mono box, with an optional
-// line-number gutter starting at `first`.
-export function outputBox(key, lines, c, { first = null, cap = 400, color } = {}) {
-  const t = c.t;
+// Tool output's lines as shown: the last `cap` (a trailing empty line dropped), how
+// many came before them (`from`), and the line-number gutter's width when it starts
+// at `first` (read output), else 0.
+export function outputLines(lines, first, cap) {
   if (lines.length > 1 && !lines[lines.length - 1]?.some?.((x) => x.text)) lines = lines.slice(0, -1);
-  const n = lines.length;
-  const from = Math.max(0, n - cap);
-  const shown = lines.slice(from);
-  const gutterW = first != null ? Math.max(2, String(first + n).length) * 7.6 + 14 : 0;
-  const rows = shown.map((l, i) => {
-    const line = codeLine(l, t, color ?? t.muted);
-    if (first == null) return line;
-    return h_flex().flex_none().child(div().flex_none().w(gutterW).pr(10).text_color(t.dim).opacity(0.7).flex().justify_end().child(String(first + from + i)))
-      .child(line);
-  });
-  return v_flex().id(`out-${key}`).w_full().overflow_x_scroll().font_family(c.mono).text_size(12).line_height(`${LINE_H - 1}px`)
-    .when(from > 0, (e) => e.child(div().text_size(11).text_color(t.dim).child(`… ${plural(from, "earlier line")}`)))
-    .children(rows);
+  const from = Math.max(0, lines.length - cap);
+  return { shown: lines.slice(from), from, gutterW: first != null ? Math.max(2, String(first + lines.length).length) * 7.6 + 14 : 0 };
+}
+
+// Tool output in its mono box: "… N earlier lines" (padded by `padX`) above `body`.
+export const outputFrame = (from, body, t, mono, padX = 0) => v_flex().w_full().font_family(mono).text_size(12).line_height(`${OUT_LINE_H}px`)
+  .when(from > 0, (e) => e.child(div().px(padX).text_size(11).text_color(t.dim).child(`… ${plural(from, "earlier line")}`)))
+  .child(body);
+
+// A running tool's last lines (cards.js), not selectable: they change with every
+// chunk. An open card's output is codeview.js OutputView.
+export function outputTail(key, lines, c) {
+  const { shown } = outputLines(lines, null, lines.length);
+  return outputFrame(0, v_flex().id(`out-${key}`).w_full().overflow_x_scroll().children(shown.map((l) => codeLine(l, c.t, c.t.dim))), c.t, c.mono);
 }
 
 // diffLines (protocol v2): gutter with old/new numbers, +/− tints, highlighted spans.
