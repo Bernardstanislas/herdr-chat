@@ -299,17 +299,30 @@ export function commandLine(command, c) {
     .child(div().flex_none().text_color(t.dim).child("$")).child(div().flex_1().min_w(0).text_color(t.foreground).child(command ?? ""));
 }
 
+// What an open tool card shows as output (null: none, or its diff): the lines, the
+// gutter's first number (read output without its own), the cap, the theme color key.
+// `fullText`: the whole output once "Show all" fetched it.
+export function toolOutput(it, fullText) {
+  const d = it.detail ?? { type: "generic" };
+  const out = fullText ?? it.output ?? "";
+  if (!out || d.type === "agent" || (d.type === "edit" && (d.diffLines?.length || d.diff))) return null;
+  const lines = fullText == null && it.outputLines?.length ? it.outputLines : asLines(out);
+  const numbered = d.type === "read" && !/^\s*\d+[\t│|:]/.test(lines[0]?.map?.((s) => s.text).join("") ?? "");
+  return { lines, first: numbered ? d.offset ?? 1 : null, cap: MAX_LINES, color: d.type === "read" ? "foreground" : "muted" };
+}
+
 function toolBody(it, d, c) {
   const t = c.t;
   const fullText = c.full.get(it.id);
   const out = fullText ?? it.output ?? "";
   const truncated = it.outputTruncated && fullText == null;
-  const box = v_flex().border_t_1().border_color(c.line).px(10).py(8).gap(8).max_w_full();
-  const parts = [];
+  // The card's side padding is each part's: the output's is inside its selectable box
+  // (codeview.js OutputView), so a press just left of the text selects from its start.
+  const box = v_flex().border_t_1().border_color(c.line).py(8).gap(8).max_w_full();
+  const parts = [], padded = new Set();
   if (d.type === "bash") {
     parts.push(commandLine(d.command, c));
   }
-  const isDiff = d.type === "edit" && (d.diffLines?.length || d.diff);
   if (d.type === "edit") {
     if (d.diffLines?.length) parts.push(diffView(it.id, d.diffLines, c));
     else if (d.diff) parts.push(textDiff(it.id, d.diff, c));
@@ -319,16 +332,18 @@ function toolBody(it, d, c) {
   if (d.type === "generic" || (d.type !== "bash" && d.type !== "edit" && !out)) {
     if (it.args && it.args !== "{}") parts.push(mono(it.args, c, t.dim));
   }
-  if (out && !isDiff) {
+  const o = toolOutput(it, fullText);
+  if (o) {
     if (truncated) parts.push(h_flex().gap(8).text_size(11).text_color(t.dim).child("… earlier output")
       .child(div().id(`more-${it.id}`).text_color(t.accent).cursor_pointer().on_click((_e, cx) => c.more(it.id, cx)).child("Show all")));
-    const lines = fullText == null && it.outputLines?.length ? it.outputLines : asLines(out);
-    const numbered = d.type === "read" && !/^\s*\d+[\t│|:]/.test(lines[0]?.map?.((s) => s.text).join("") ?? "");
-    parts.push(outputBox(it.id, lines, c, { first: numbered ? d.offset ?? 1 : null, cap: MAX_LINES, color: d.type === "read" ? t.foreground : t.muted }));
+    // The selectable output (codeview.js OutputView), made by the chat once the card opened.
+    const view = c.outputView?.(it.id);
+    if (view) padded.add(view);
+    parts.push(view || outputBox(it.id, o.lines, c, { first: o.first, cap: o.cap, color: t[o.color] }));
   }
   if (d.type === "bash" && d.exitCode != null) parts.push(h_flex().child(chip(`exit ${d.exitCode}`, d.exitCode === 0 ? t.dim : t.ansi1, t)));
   if (!parts.length) parts.push(div().text_size(11.5).text_color(t.dim).child(it.status === "running" ? "Running…" : "No output"));
-  return box.children(parts);
+  return box.children(parts.map((x) => (padded.has(x) ? x : div().px(10).child(x))));
 }
 
 // A work group: one summary row; open, its cards (6 px apart). The running
