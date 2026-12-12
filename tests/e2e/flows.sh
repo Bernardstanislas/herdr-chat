@@ -550,7 +550,7 @@ EOF2
   paste
   until_ '[ "$(pending)" = 1 ]' 2 || fail "a pending chip"
   cmd "click:chip-x:0"
-  [ "$(chips)" = 0 ] && ok "✕ took the pending chip" || fail "chips $(d 'd["composer"]["chips"]')"
+  expect '[ "$(chips)" = 0 ]' "✕ took the pending chip" 2
   sleep 4
   [ "$(chips)" = 0 ] && ok "the host's late answer brings no chip back" || fail "chips $(d 'd["composer"]["chips"]')"
   expect '[ "$(attachments)" = "$N0" ]' "and its file is removed" 5
