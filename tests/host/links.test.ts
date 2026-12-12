@@ -26,6 +26,15 @@ test("links: bare paths, as Claude Code and Codex write them, open relative to t
   assert.deepEqual(linkTarget("./src/rel.ts:42"), file("./src/rel.ts", 42));
   assert.deepEqual(linkTarget("src/rel.ts:42:7"), file("src/rel.ts", 42));
   assert.deepEqual(linkTarget("C:\\work\\a.ts"), file("C:\\work\\a.ts"));
+  assert.deepEqual(linkTarget("main.js:42"), file("main.js", 42), "a file name with a line is not a scheme");
+  assert.deepEqual(linkTarget("README.md:10:3"), file("README.md", 10));
+  assert.deepEqual(linkTarget("Makefile:12"), file("Makefile", 12));
+});
+
+test("links: a fragment that isn't a line is dropped, not kept in the path", () => {
+  assert.deepEqual(linkTarget("docs/setup.md#install"), file("docs/setup.md"));
+  assert.deepEqual(linkTarget("file:///tmp/a.md#intro"), file("/tmp/a.md"));
+  assert.deepEqual(linkTarget("file:///tmp/a%23b.md#L3"), file("/tmp/a#b.md", 3), "an escaped # is part of the name");
 });
 
 test("links: network paths, other schemes and in-page anchors are refused", () => {

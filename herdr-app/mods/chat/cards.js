@@ -10,7 +10,7 @@
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
 import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
 import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
@@ -393,7 +393,7 @@ function custom(it, c) {
   return v_flex()
     .child(v_flex().gap(4).px(12).py(8).rounded(10).border_1().border_color(t.border)
       .child(div().text_size(11).text_color(t.dim).child(it.customType ?? "message"))
-      .child(div().text_size(13.5).child(TextView.markdown(`cu-${it.id}`, it.text || " ").selectable(true))));
+      .child(div().text_size(13.5).child(prose(`cu-${it.id}`, it.text || " ", c.openLink))));
 }
 
 // A subagent (ToolDetail "agent"): its description, then the steps its run

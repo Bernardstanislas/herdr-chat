@@ -28,7 +28,7 @@
 import { View, div } from "gpui-kit";
 import { fps_monitor } from "gpui-fps";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { agents, appHome, closeOverlay, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
+import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
@@ -1594,11 +1594,15 @@ export default class HerdrChat extends View {
     });
   }
 
+  absPath(path) {
+    return /^(\/|[A-Za-z]:[\\/])/.test(path) ? path : `${this.cwd ?? this.store.state.cwd}/${path}`;
+  }
+
   // A file a tool touched, in an editor (files.js).
   openFile(path, line, cx) {
     const me = this.myPane();
     // Absolute: /…, or C:\… on Windows. A network path (\\server\…) is refused in openFile.
-    const abs = /^(\/|[A-Za-z]:[\\/])/.test(path) ? path : `${this.cwd ?? this.store.state.cwd}/${path}`;
+    const abs = this.absPath(path);
     this.lastOpen = { path: abs, line, at: Date.now(), how: null };
     cx.spawn(async (cx) => {
       try {
@@ -1621,8 +1625,17 @@ export default class HerdrChat extends View {
   openLink(url, cx) {
     const to = linkTarget(url);
     if (to.kind === "web") cx.open_url(to.url);
-    else if (to.kind === "file") this.openFile(to.path, to.line, cx);
-    else this.flash(`Not opening ${to.url || "an empty link"}: only web pages and local files open`, cx);
+    else if (to.kind === "file") {
+      // A tool's path exists; a link's may not (or be a folder): say so, not an empty editor. fs/promises
+      // reads only under home; readTextFile reads anywhere: null when absent, an error for a folder (and for
+      // a binary or a big file, which open).
+      cx.spawn(async (cx) => {
+        const why = await readTextFile(this.absPath(to.path)).then((t) => (t === null ? "no such file" : null),
+          (e) => (/directory|os error 21\b/i.test(message(e)) ? "it's a folder" : null));
+        if (why) this.flash(`Not opening ${to.path}: ${why}`, cx);
+        else this.openFile(to.path, to.line, cx);
+      });
+    } else this.flash(`Not opening ${to.url || "an empty link"}: only web pages and local files open`, cx);
   }
 
   // Extension statuses: the non-empty ones, minus those hidden from the footer.

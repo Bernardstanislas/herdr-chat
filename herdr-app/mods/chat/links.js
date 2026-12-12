@@ -8,24 +8,26 @@ export function linkTarget(url) {
   const raw = String(url ?? "").trim();
   const refused = { kind: "refused", url: raw };
   if (/^https?:\/\/[^/]/i.test(raw)) return { kind: "web", url: raw };
-  let path;
-  if (/^file:/i.test(raw)) {
+  // The fragment: a line when it's #L12 or #L12-L20 (GitHub style); any other (#install) is dropped.
+  const hash = raw.indexOf("#");
+  const frag = hash < 0 ? "" : raw.slice(hash + 1);
+  let path = hash < 0 ? raw : raw.slice(0, hash);
+  let line = /^L(\d+)(?:-L?\d+)?$/i.test(frag) ? Number(/\d+/.exec(frag)[0]) : null;
+  if (/^file:/i.test(path)) {
     // file:///p and file://localhost/p are local; file://server/p is a network path.
-    const m = /^file:(?:\/\/(?:localhost)?)?(\/.*)$/i.exec(raw);
+    const m = /^file:(?:\/\/(?:localhost)?)?(\/.*)$/i.exec(path);
     if (!m) return refused;
     path = decode(m[1]);
     if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1); // /C:/… → C:/…
-  } else if (/^[a-z][a-z0-9+.-]*:/i.test(raw) && !/^[A-Za-z]:[\\/]/.test(raw)) {
-    return refused; // another scheme (mailto:, javascript:, vscode:…); C:\ is a drive, not a scheme
-  } else {
-    path = raw; // a path, absolute or relative to the chat's folder
+  } else if (/^[a-z][a-z0-9+.-]*:(?!\d+(?::\d+)?$)/i.test(path) && !/^[A-Za-z]:[\\/]/.test(path)) {
+    // Another scheme (mailto:, javascript:, vscode:…). Not a scheme: C:\ (a drive), main.js:42 (a line).
+    return refused;
   }
-  if (!path || path.startsWith("#") || /^[\\/]{2}/.test(path)) return refused;
-  // A line: #L12, #L12-L20 (GitHub style), or :12, :12:3 (compiler style).
-  let line = null;
-  const at = /(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)$/i.exec(path);
+  if (!path || /^[\\/]{2}/.test(path)) return refused;
+  // A line, compiler style: :12 or :12:3.
+  const at = /:(\d+)(?::\d+)?$/.exec(path);
   if (at) {
-    line = Number(at[1] ?? at[2]);
+    line ??= Number(at[1]);
     path = path.slice(0, at.index);
   }
   return path ? { kind: "file", path, line } : refused;
