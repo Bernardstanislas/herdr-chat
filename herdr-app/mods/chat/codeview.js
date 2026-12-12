@@ -10,8 +10,8 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme } from "herdr";
-import { alpha, codeLine, monoFont, plural, spansText } from "./util.js";
-import { LINE_H, OUT_LINE_H, codeCard, markdown } from "./rich.js";
+import { alpha, codeLine, monoFont, spansText } from "./util.js";
+import { LINE_H, OUT_LINE_H, codeCard, markdown, outputFrame, outputLines } from "./rich.js";
 import { LineSelect } from "./selection.js";
 
 export const owners = new Map(); // owner id → the chat view (main.js)
@@ -61,12 +61,13 @@ export class CodeView extends View {
 }
 
 // An open tool card's output (cards.js toolOutput: styled lines, an optional
-// line-number gutter from `first`, the last `cap` lines) as a retained view, so
-// its selection lives across the chat's renders. The gutter and the "… earlier
-// lines" note stay out of the selection: only the output's own text copies.
+// line-number gutter from `first`) as a retained view, so its selection lives
+// across the chat's renders. The gutter and the "… earlier lines" note stay out
+// of the selection: only the output's own text copies. A new output (more lines,
+// "Show all", a snapshot) clears the selection: its rows may be other lines now.
 // It holds the tool card's side padding (OUT_PAD_X) inside, as a code card does.
-// Props: {owner, key ("out:<tool id>"), lines, first, cap, color (a theme key)}.
-const OUT_PAD_X = 10;
+// Props: {owner, key ("out:<tool id>"), lines, first, color (a theme key)}.
+const OUT_PAD_X = 10, OUT_CAP = 400; // lines shown (the rest: "Show all" fetches the whole output, the copy button copies it)
 export class OutputView extends View {
   init(props, cx) {
     this.p = props ?? {};
@@ -75,6 +76,10 @@ export class OutputView extends View {
   }
 
   update(props) {
+    const text = (p) => (p?.lines ?? []).map(spansText).join("\n");
+    if (this.select.sel && (props?.first !== this.p.first || text(props) !== text(this.p))) {
+      this.select.sel = null; this.select.grab = null; this.select.dragging = false;
+    }
     this.p = props ?? {};
   }
 
@@ -86,21 +91,15 @@ export class OutputView extends View {
   render() {
     const p = this.p, t = theme();
     const owner = () => owners.get(p.owner);
-    let lines = p.lines ?? [];
-    if (lines.length > 1 && !lines[lines.length - 1]?.some?.((x) => x.text)) lines = lines.slice(0, -1);
-    const n = lines.length;
-    const from = Math.max(0, n - (p.cap ?? 400));
-    const shown = lines.slice(from);
+    const { shown, from, gutterW } = outputLines(p.lines ?? [], p.first, OUT_CAP);
     const color = t[p.color] ?? t.muted;
     const out = this.select.element({ id: `out-${p.owner}-${p.key}`, rendered: shown.map((l) => codeLine(l, t, color)),
       texts: shown.map(spansText), t, padX: OUT_PAD_X, padY: 0, lineH: OUT_LINE_H,
       onCopy: (text, cx) => owner()?.copySelection(text, cx), onClear: () => owner()?.focusInput() });
     const gutter = p.first != null
-      ? v_flex().flex_none().w(Math.max(2, String(p.first + n).length) * 7.6 + 14).pl(OUT_PAD_X).text_color(t.dim).opacity(0.7).items_end()
+      ? v_flex().flex_none().w(gutterW).pl(OUT_PAD_X).text_color(t.dim).opacity(0.7).items_end()
         .children(shown.map((_l, i) => div().child(String(p.first + from + i))))
       : null;
-    return v_flex().w_full().font_family(monoFont()).text_size(12).line_height(`${OUT_LINE_H}px`)
-      .when(from > 0, (e) => e.child(div().px(OUT_PAD_X).text_size(11).text_color(t.dim).child(`… ${plural(from, "earlier line")}`)))
-      .child(h_flex().w_full().items_start().children(gutter ? [gutter] : []).child(div().flex_1().min_w(0).child(out)));
+    return outputFrame(from, h_flex().w_full().items_start().children(gutter ? [gutter] : []).child(div().flex_1().min_w(0).child(out)), t, monoFont(), OUT_PAD_X);
   }
 }

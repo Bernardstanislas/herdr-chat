@@ -12,11 +12,9 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
-import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
+import { blocks, copyButton, diffView, outputTail, prose, textDiff } from "./rich.js";
 import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
 import { SPACE } from "./space.js";
-
-const MAX_LINES = 400;
 
 const secsSince = (ts, c) => Math.max(0, Math.floor((c.now - ts) / 1000));
 
@@ -283,7 +281,7 @@ export function tool(it, c) {
   else if (it.status === "running" && it.output) {
     // Running: the output's last lines, so a long command shows life.
     const lines = it.outputLines?.length ? it.outputLines.slice(-4) : asLines(it.output).slice(-4);
-    body = div().border_t_1().border_color(c.line).px(10).py(6).child(outputBox(`${it.id}-tail`, lines, c, { color: t.dim }));
+    body = div().border_t_1().border_color(c.line).px(10).py(6).child(outputTail(`${it.id}-tail`, lines, c));
   }
   return v_flex().rounded(10).overflow_hidden().border_1()
     .border_color(it.status === "error" ? alpha(t.ansi1, 0.45) : it.status === "declined" ? alpha(t.blocked, 0.45) : t.border).bg(t.surface)
@@ -308,7 +306,7 @@ export function toolOutput(it, fullText) {
   if (!out || d.type === "agent" || (d.type === "edit" && (d.diffLines?.length || d.diff))) return null;
   const lines = fullText == null && it.outputLines?.length ? it.outputLines : asLines(out);
   const numbered = d.type === "read" && !/^\s*\d+[\t│|:]/.test(lines[0]?.map?.((s) => s.text).join("") ?? "");
-  return { lines, first: numbered ? d.offset ?? 1 : null, cap: MAX_LINES, color: d.type === "read" ? "foreground" : "muted" };
+  return { lines, first: numbered ? d.offset ?? 1 : null, color: d.type === "read" ? "foreground" : "muted" };
 }
 
 function toolBody(it, d, c) {
@@ -336,12 +334,14 @@ function toolBody(it, d, c) {
   if (o) {
     if (truncated) parts.push(h_flex().gap(8).text_size(11).text_color(t.dim).child("… earlier output")
       .child(div().id(`more-${it.id}`).text_color(t.accent).cursor_pointer().on_click((_e, cx) => c.more(it.id, cx)).child("Show all")));
-    // The selectable output (codeview.js OutputView), made by the chat once the card opened.
+    // The selectable output (codeview.js OutputView), made by the chat (syncOutputs) once the card opened.
     const view = c.outputView?.(it.id);
-    if (view) padded.add(view);
-    parts.push(view || outputBox(it.id, o.lines, c, { first: o.first, cap: o.cap, color: t[o.color] }));
+    if (view) { padded.add(view); parts.push(view); }
   }
-  if (d.type === "bash" && d.exitCode != null) parts.push(h_flex().child(chip(`exit ${d.exitCode}`, d.exitCode === 0 ? t.dim : t.ansi1, t)));
+  // The exit code, and a copy button for the whole output (as loaded: "Show all" fetches the rest).
+  const exit = d.type === "bash" && d.exitCode != null ? chip(`exit ${d.exitCode}`, d.exitCode === 0 ? t.dim : t.ansi1, t) : null;
+  if (exit || o) parts.push(h_flex().items_center().children(exit ? [exit] : []).child(div().flex_1())
+    .children(o ? [copyButton(`out:${it.id}`, out.replace(/\n$/, ""), c, { label: "Copy output" })] : []));
   if (!parts.length) parts.push(div().text_size(11.5).text_color(t.dim).child(it.status === "running" ? "Running…" : "No output"));
   return box.children(parts.map((x) => (padded.has(x) ? x : div().px(10).child(x))));
 }
