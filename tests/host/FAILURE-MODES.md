@@ -110,6 +110,11 @@ All of the Linux rows run on any OS (`HERDR_CHAT_PLATFORM=linux`, stand-ins on P
 | The chat's live host can't be reached: something else wrote or removed its registry entry (a 0.5.0 duplicate's exit), and the mod starts hosts the claim refuses | `one-host.test.ts` "keeps the registry naming it": the entry overwritten, then deleted, is written back and a client works; E2E `one-host`: the claim holder is the host left after the sweep, none refused |
 | A dead host's session lock, its pid now another process's, keeps the chat in `conflict` | `one-host.test.ts` "a session lock left by a host of this chat that died": a 0.6 lock (another start time) and a pre-0.6 lock (the pid isn't a host of the chat) |
 | A restart can't start (the old host's claim not released) | `one-host.test.ts` "a restart": shutdown then a new host, SIGTERM then a new host; `after-pid.test.ts` |
+| Claude's /clear (in the running CLI) never finishes, or keeps the old session: the chat waits or reloads the old transcript | `claude-session.test.ts` "a /clear the CLI never finishes": the CLI is restarted on a new, empty session |
+| Claude's /clear shows as a run ("started a run on its own", Working, Done) or leaves the last session's "done" on the agent | `claude-session.test.ts` "sessions + switch + new": no `working` status after `new_session`; the box scene `clear` in the PR |
+| A prompt right after Claude's /clear loses its run start or settle (the hidden /clear run still open) | `claude-session.test.ts` "sessions + switch + new": "fresh start" right after `new_session` runs and settles |
+| Claude's cost counted twice after /clear (the CLI's per-process total starts again) or lost | `claude-session.test.ts` "sessions + switch + new": the cost is the same after `new_session`, then grows |
+| A /clear the chat stopped (close, hand-off) restarts the CLI anyway | not covered (the adapter rethrows when its process changed) |
 | A second host from before the claim shares the chat's session | `one-host.test.ts` "a host from before the claim": the new host is in `conflict`, starts no agent; E2E `one-host`: the sweep ends the host the registry doesn't name |
 
 ## Reconnect

@@ -265,7 +265,7 @@ That is `main.jsonl:50`, with all fields at `sdk.d.ts:5061-5121`. The answer:
 
 **Compact.** `/compact [instructions]` (above).
 
-**New session.** Restart the process without `--resume`. That is the cleanest. `/clear` in-process emits `conversation_reset {new_conversation_id}` (`sdk.d.ts:5419`), and the next `init.session_id` changes.
+**New session.** `/clear` over stdin, in the running process (no stop and respawn, about 1.2 s faster); a restart without `--resume` if it doesn't finish. `/clear` in-process emits `conversation_reset {new_conversation_id}` (`sdk.d.ts:5419`), and the next `init.session_id` changes.
 
 **Where sessions live.** `~/.claude/projects/<cwd with every non-alphanumeric → '-'>/<session-id>.jsonl` (or under `$CLAUDE_CONFIG_DIR`). Long names are truncated plus a hash ([sessions](https://code.claude.com/docs/en/agent-sdk/sessions)). Subagents go in `<id>/subagents/agent-<agentId>.jsonl`.
 
@@ -366,7 +366,7 @@ Paseo does this (`agent.ts:6443-6500`, `transcript-history.ts`). The SDK's `getS
   - Dedupe the `can_use_tool` echo that `--replay-user-messages` produces: our own `control_response` comes back on stdout (`extra.jsonl:328`).
 - **`history.ts`.** Read the transcript (§3) and run it through the same item builder.
 - **`sessions.ts`.** List sessions from `~/.claude/projects/<enc(cwd)>/`, check the live registry, and handle rename/fork.
-- **Commands.** `prompt` → `user` with our uuid and a `priority` (`auto` means `next` while working, otherwise just send). `abort` → `interrupt{cancel_queued:true}`. `answer` → `control_response`. `setModel` → `set_model`. `setThinking` → `apply_flag_settings{effortLevel}`. `compact` → `/compact`. `newSession` → restart. `switchSession` → restart with `--resume`. `setName` → `rename_session`. `tuiCommand` → `["claude","--resume",id]`.
+- **Commands.** `prompt` → `user` with our uuid and a `priority` (`auto` means `next` while working, otherwise just send). `abort` → `interrupt{cancel_queued:true}`. `answer` → `control_response`. `setModel` → `set_model`. `setThinking` → `apply_flag_settings{effortLevel}`. `compact` → `/compact`. `newSession` → `/clear` in process (a restart if it doesn't finish). `switchSession` → restart with `--resume`. `setName` → `rename_session`. `tuiCommand` → `["claude","--resume",id]`.
 
 ### Pitfalls to copy (avoid the bug) or avoid
 

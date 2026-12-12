@@ -88,6 +88,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 - **`interrupt`:** answers `{still_queued, cancelled}`; with `cancel_queued`, it emits `command_lifecycle cancelled` for each queued message. It then ends the turn as the CLI does: the tool result "doesn't want to proceed", then `[Request interrupted by user for tool use]`, then `result error_during_execution`, then idle.
 - **Local commands:**
   - `/compact [instructions]`: `status compacting`, `compact_boundary`, and a summary record on disk.
+  - `/clear`: in process, as the real CLI: `conversation_reset`, a new session id and transcript (which starts with the `/clear` command records), `init` with the new id, and `result.local_command: "clear"`. The cost starts again at 0. Scenario keys: `"clearMs"` (default 200), `"clearHangs": true` (it never finishes).
   - `/context` and `/cost`: a `<synthetic>` assistant message, an echo of `<command-name>`, and `result.local_command`.
   - `/theme`: "isn't available in this environment".
 - **Other control requests it answers:** `initialize`, `set_model`, `set_permission_mode` (+ `status`), `apply_flag_settings`, `get_context_usage`, `rename_session` (+ `session_title_changed`, `custom-title` on disk), `get_task_output`, `list_models` and `cancel_async_message` (drops a queued message of either priority, `{cancelled: false}` once it started). Anything else gets `subtype: "error"`.
