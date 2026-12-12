@@ -1005,32 +1005,16 @@ export default class HerdrChat extends View {
   }
 
   // The chip shows at once, pending, while the host saves the clipboard's image (a large one takes
-  // seconds), and gets its file when the host answers; a chip removed (or sent away with a cleared
-  // composer) meanwhile lets go of the file that comes. A clipboard the host can't read at all (Linux:
+  // seconds), and gets its file when the host answers. A clipboard the host can't read at all (Linux:
   // no wl-paste or xclip, no display) answers an error that says why, shown as it is; an empty one, "no image".
   pasteImage(cx) {
     const chip = this.composer.addChip(null, { pending: true, label: "Pasted image" });
     this.debug.mark();
     cx.notify();
-    cx.spawn(async (cx) => {
-      let failed = null;
-      try {
-        const d = await this.req("clipboard_image", {}, cx);
-        if (!d?.path) failed = "The clipboard has no image";
-        else if (this.composer.chips.includes(chip)) Object.assign(chip, { path: d.path, size: d.size ?? null, label: baseName(d.path) });
-        else this.req("detach_image", { path: d.path }).catch(() => {});
-      } catch (e) {
-        failed = message(e);
-      }
-      chip.pending = false;
-      const i = this.composer.chips.indexOf(chip);
-      if (failed && i >= 0) {
-        this.composer.removeChip(i);
-        this.flash(failed, cx);
-      }
-      this.debug.mark();
-      cx.notify();
-    });
+    this.settleChip(chip, this.req("clipboard_image", {}, cx).then((d) => {
+      if (!d?.path) throw new Error("The clipboard has no image");
+      return d;
+    }), cx);
   }
 
   drop(paths, cx) {
@@ -1050,18 +1034,24 @@ export default class HerdrChat extends View {
   }
 
   // A dropped image's chip holds the dropped file until the host has made the chat's copy
-  // (attach_image), which the chip can show: a send in between carries the file itself, and a copy
-  // the chip no longer holds goes again. A file the host refuses leaves with its reason. An older
+  // (attach_image), which the chip can show: a send in between carries the file itself. An older
   // host has no attach_image: the chip keeps the file.
   attachImage(chip, cx) {
+    this.settleChip(chip, this.req("attach_image", { path: chip.path }, cx), cx);
+  }
+
+  // A pending chip gets the file the host made (`request`: {path, size}). A chip removed meanwhile (or
+  // sent away with a cleared composer) lets go of that file; a failure takes the chip away, with its reason.
+  settleChip(chip, request, cx) {
     cx.spawn(async (cx) => {
       try {
-        const { path, size } = await this.req("attach_image", { path: chip.path }, cx);
+        const { path, size } = await request;
         if (this.composer.chips.includes(chip)) Object.assign(chip, { path, size: size ?? null });
         else this.req("detach_image", { path }).catch(() => {});
       } catch (e) {
         const i = this.composer.chips.indexOf(chip);
-        if (i >= 0 && !/^Unknown op/.test(message(e))) {
+        // An older host without the op: a chip that holds a file keeps it; a paste's has none to keep.
+        if (i >= 0 && !(chip.path && /^Unknown op/.test(message(e)))) {
           this.composer.removeChip(i);
           this.flash(message(e), cx);
         }

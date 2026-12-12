@@ -501,6 +501,67 @@ EOF
   expect '[ ! -e "$STATE/attachments/$CHAT" ]' "and removes its attachments" 5
 fi
 
+# --- flow: a pasted image shows a chip at once, while the host saves it (#99) -------------------
+# Linux only (the test box): it owns the box's clipboard (slowclip.py), never the person's own.
+if want paste; then
+  if [ "$OS" = Darwin ]; then skip "paste: the clipboard on macOS is the person's own (run it in the test box)"
+  else
+  step "paste: Ctrl+V of a large image shows a pending chip at once, and its thumbnail once the host has saved it"
+  CHAT=$(open_chat paste tools)
+  ready
+  python3 - "$PROJ/paste.png" <<'EOF2'
+import struct, sys, zlib
+row = b"\0" + b"".join(bytes((255, 0, 255) if x < 190 else (0, 0, 0) if x < 210 else (0, 255, 0)) for x in range(400))
+chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 400, 240, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(row * 240)) + chunk(b"IEND", b""))
+EOF2
+  attachments() { ls "$STATE/attachments/$CHAT" 2>/dev/null | wc -l | tr -d ' '; }
+  pending() { d 'd["composer"].get("pending", 0)'; }
+  chips() { d 'len(d["composer"]["chips"])'; }
+  # The host gets the clipboard's image 3 s after it asks: a large screenshot's read and save.
+  slowclip() { rm -f "$BASE/slowclip.ready"; python3 "$E2E/slowclip.py" "$PROJ/paste.png" 3 "$BASE/slowclip.ready" >>"$LOG" 2>&1 & until_ '[ -f "$BASE/slowclip.ready" ]' 5; }
+  paste() { cmd focus; sleep 0.3; keys 56:shift 9:ctrl; }
+  slowclip || fail "the box's clipboard holds the image"
+  paste
+  expect '[ "$(chips)" = 1 ] && [ "$(pending)" = 1 ]' "a pending chip, before the host has the image" 1
+  shot paste-0-saving 0.3
+  expect '[ "$(pending)" = 0 ] && [ "$(d "d[\"composer\"][\"chipImages\"][0]")" != null ]' "the chip gets the saved image" 6
+  cmp -s "$HERDR_APP_HOME/$(d 'd["composer"]["chipImages"][0]')" "$PROJ/paste.png" && ok "its thumbnail draws the pasted image" || fail "chipImages $(d 'd["composer"]["chipImages"]')"
+  cmd "click:chip-x:0"
+  expect '[ "$(chips)" = 0 ] && [ "$(attachments)" = 0 ]' "✕ removes it and its file" 5
+
+  step "paste: Enter before the image is saved doesn't send: the text and the chip wait, then send together"
+  paste
+  cmd "type:what is in this picture"
+  BEFORE=$(count_kind user)
+  cmd focus; sleep 0.3; keys enter
+  expect '[ "$(d "d[\"flash\"]")" = "Attaching the pasted image…" ]' "Enter says the image is still being attached" 3
+  [ "$(d 'd["composer"]["text"]')" = "what is in this picture" ] && [ "$(chips)" = 1 ] && [ "$(count_kind user)" = "$BEFORE" ] \
+    && ok "nothing is sent; the text and the chip stay" || fail "composer $(d 'd["composer"]') after Enter"
+  expect '[ "$(pending)" = 0 ]' "the image is saved" 6
+  cmd click:send
+  expect '[ "$(phase)" = idle ] && [ "$(count_kind assistant)" -ge 1 ]' "answered" 15
+  host >"$ART/paste-host.json"
+  python3 -c 'import json,sys; u=[i for i in json.load(open(sys.argv[1]))["items"] if i["kind"]=="user"][-1]; sys.exit(0 if u.get("images")==1 and "picture" in u["text"] else 1)' "$ART/paste-host.json" \
+    && ok "the message carries the text and the image" || fail "the message: $(tail -c 300 "$ART/paste-host.json")"
+
+  step "paste: ✕ on the pending chip: no chip comes back, and the file the host saves after is removed"
+  N0=$(attachments)
+  paste
+  cmd "click:chip-x:0"
+  [ "$(chips)" = 0 ] && ok "✕ took the pending chip" || fail "chips $(d 'd["composer"]["chips"]')"
+  sleep 4
+  [ "$(chips)" = 0 ] && ok "the host's late answer brings no chip back" || fail "chips $(d 'd["composer"]["chips"]')"
+  expect '[ "$(attachments)" = "$N0" ]' "and its file is removed" 5
+
+  step "paste: an empty clipboard takes the pending chip away and says so"
+  pkill -f "$E2E/slowclip.py" || true
+  printf '' | xclip -selection clipboard -t image/jpeg -i
+  paste
+  expect '[ "$(chips)" = 0 ] && [ "$(d "d[\"flash\"]")" = "The clipboard has no image" ]' "no chip, \"The clipboard has no image\"" 5
+  fi
+fi
+
 # --- flow: a chat whose folder is gone (a space on a deleted worktree) ------------------------
 if want folder; then
   step "folder: a chat in a folder that doesn't exist says so, and starts on Retry once it does"
