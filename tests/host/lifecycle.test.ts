@@ -168,3 +168,40 @@ test("a command that never answers: a hint after 10 s, Esc still stops it; the c
     await h.stop();
   }
 });
+
+test("Pi auto-retries after an errored request: a recovered retry ends done and sends the follow-up; a failed one ends in error", async () => {
+  // As real Pi does: the failed request ends as an errored assistant message, then auto_retry_start/end.
+  const failed = { assistant: { text: "", stopReason: "error", errorMessage: "Headers Timeout Error" } };
+  const h = await startHost({
+    name: "retry-recovers",
+    speed: 1,
+    scenario: {
+      prompts: [
+        { match: "^follow", once: false, steps: [{ assistant: { text: "Follow-up answered." } }] },
+        { match: "^flaky", steps: [failed, { retry: { errorMessage: "Headers Timeout Error", wait: 400 } }, { assistant: { text: "Recovered." } }] },
+        { match: "^down", steps: [failed, { retry: { errorMessage: "Headers Timeout Error", wait: 400, success: false } }] },
+      ],
+    },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "flaky request" });
+    await c.waitFor((x) => x.state.phase === "working", 2000, "working");
+    assert.equal((await c.req("send", { text: "follow up", mode: "followUp" })).disposition, "queued");
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && i.text === "Follow-up answered."), 5000, "the follow-up ran");
+    await h.waitStatus(/^done/);
+    assert.ok(!h.statuses.some((s) => s.startsWith("error")), `no error status: ${h.statuses.join(", ")}`);
+    assert.equal(c.state.editorText ?? "", "", "nothing bounced back to the composer");
+
+    await c.req("send", { text: "down for good" });
+    await c.waitFor((x) => x.state.phase === "working", 2000, "working");
+    await c.req("send", { text: "follow up again", mode: "followUp" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "notice" && /^Retry failed/.test(i.text)), 5000, "the retry failed");
+    await h.waitStatus(/^error\(Headers Timeout Error\)$/);
+    assert.equal(c.state.editorText, "follow up again", "the follow-up waits in the composer");
+    h.artifact("retry-recovers");
+  } finally {
+    await h.stop();
+  }
+});
