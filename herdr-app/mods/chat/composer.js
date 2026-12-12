@@ -84,7 +84,7 @@ export class Composer {
     this.onRemoveChip = onRemoveChip;
     this.value = "";
     this.cursor = 0; // where the last edit ended: the state has no getter for it
-    this.chips = []; // {path, size, label, pending}: `size` as the host reads it (protocol.md v3.7), else null
+    this.chips = []; // {path (null: a paste still being saved), size, label, pending}: `size` as the host reads it (protocol.md v3.7), else null
     this.menu = null; // {kind: "slash"|"files", query, items, sel, start}
     this.history = null; // {list, i, text}
     this.focused = false;
@@ -190,9 +190,10 @@ export class Composer {
     this.menu = null;
   }
 
-  // `pending`: a dropped file the host is still copying (main.js attachImage); it gets the thumbnail's box.
-  addChip(path, { pending = false, size = null } = {}) {
-    const chip = { path, size, label: baseName(path), pending };
+  // `pending`: an image the host is still saving (main.js attachImage, pasteImage); it gets the thumbnail's
+  // box. A pasted one has no file yet (`path` null) until the host answers.
+  addChip(path, { pending = false, size = null, label = null } = {}) {
+    const chip = { path, size, label: label ?? baseName(path), pending };
     this.chips.push(chip);
     return chip;
   }

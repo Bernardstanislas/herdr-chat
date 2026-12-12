@@ -137,7 +137,8 @@ export default class HerdrChat extends View {
       onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
       onPasteOther: (cx) => this.pasteImage(cx),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
-      onRemoveChip: (ch) => this.req("detach_image", { path: ch.path }).catch(() => {}),
+      // A paste still being saved has no file yet: pasteImage detaches the one that comes.
+      onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
     });
     this.conn = new Connection({
@@ -913,6 +914,8 @@ export default class HerdrChat extends View {
   // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
   // A follow-up taken out of its lane for editing goes back to it on Enter (its lane never changes implicitly).
   send(cx, mode = "auto") {
+    // A pasted image still being saved has no file to send yet: the message waits for it, as typed.
+    if (this.composer.chips.some((c) => !c.path)) return this.flash("Attaching the pasted image…", cx);
     const editing = this.editingQueued;
     if (mode === "auto" && editing?.lane === "followUp") mode = "followUp";
     this.editingQueued = null;
@@ -1001,16 +1004,29 @@ export default class HerdrChat extends View {
     this.fire("send", { text: `/${name}${rest ? " " + rest : ""}`, mode: "auto" }, cx);
   }
 
-  // A clipboard the host can't read at all (Linux: no wl-paste or xclip, no display) answers an
-  // error that says why, shown as it is; an empty one, "no image".
+  // The chip shows at once, pending, while the host saves the clipboard's image (a large one takes
+  // seconds), and gets its file when the host answers; a chip removed (or sent away with a cleared
+  // composer) meanwhile lets go of the file that comes. A clipboard the host can't read at all (Linux:
+  // no wl-paste or xclip, no display) answers an error that says why, shown as it is; an empty one, "no image".
   pasteImage(cx) {
+    const chip = this.composer.addChip(null, { pending: true, label: "Pasted image" });
+    this.debug.mark();
+    cx.notify();
     cx.spawn(async (cx) => {
+      let failed = null;
       try {
         const d = await this.req("clipboard_image", {}, cx);
-        if (d?.path) this.composer.addChip(d.path, { size: d.size ?? null });
-        else this.flash("The clipboard has no image", cx);
+        if (!d?.path) failed = "The clipboard has no image";
+        else if (this.composer.chips.includes(chip)) Object.assign(chip, { path: d.path, size: d.size ?? null, label: baseName(d.path) });
+        else this.req("detach_image", { path: d.path }).catch(() => {});
       } catch (e) {
-        this.flash(message(e), cx);
+        failed = message(e);
+      }
+      chip.pending = false;
+      const i = this.composer.chips.indexOf(chip);
+      if (failed && i >= 0) {
+        this.composer.removeChip(i);
+        this.flash(failed, cx);
       }
       this.debug.mark();
       cx.notify();
@@ -1767,7 +1783,7 @@ export default class HerdrChat extends View {
         }
         if (what.startsWith("enlarge:chip:")) {
           const ch = this.composer.chips[Number(what.slice(13))];
-          if (ch) this.enlarge(ch.path, ch.size, cx);
+          if (ch?.path) this.enlarge(ch.path, ch.size, cx);
           break;
         }
         if (what.startsWith("chip-x:")) {
