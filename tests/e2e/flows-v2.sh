@@ -62,11 +62,12 @@ if want v2; then
   X=$(d "[i['id'] for i in d['items'] if i['kind']=='tool' and i['name']=='bash'][0]")
   cmd "toggle:$X"
   expect '[ "$(d "\"out:$X\" in [b[\"key\"] for b in d[\"codeBlocks\"]]")" = true ]' "the open card's output is a selectable view" 5
+  # The output's lines as the host has them: from line 0 col 2 to line 1 col 1, across the break.
+  WANT=$(host | python3 -c 'import json,sys; L=[i for i in json.load(sys.stdin)["items"] if i["id"]==sys.argv[1]][0]["output"].split("\n"); print(L[0][2:] + "\n" + L[1][:1], end="")' "$X")
   cmd "codesel:out:$X:0:2:1:1"
   shot v2-3-tool-output-selected 0.3
   keys 8:$PK
-  expect '[ "$(d "d[\"lastCopy\"][\"text\"]")" = "ts
-b" ]' "$(label copy) copies the selected output" 5
+  expect '[ "$(d "d[\"lastCopy\"][\"text\"]")" = "$WANT" ]' "$(label copy) copies the selected output" 5
   keys 53
   expect '[ "$(d "[b[\"sel\"] for b in d[\"codeBlocks\"] if b[\"key\"]==\"out:$X\"][0]")" = null ]' "Esc clears it" 5
   cmd "toggle:$X"
