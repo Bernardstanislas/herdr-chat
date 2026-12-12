@@ -5,12 +5,12 @@
 //
 // `c` is the render context from main.js: theme `t`, `mono`, sets/maps of
 // UI state (`expanded`, `full`), the column width `colW`, and the actions
-// (toggle, more, copy, copied, enlarge, svgSize, openFile, editResend,
+// (toggle, more, copy, copied, enlarge, svgSize, openFile, openLink, editResend,
 // hover, setHover, svgHover, setSvgHover, groupOpen, modelName, now), and
 // traceThumb, debug only: the box each thumbnail is drawn at (the dump's thumbsSeen).
 
 import { div } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex } from "gpui-base";
 import { absTime, alpha, baseName, count, duration, fileChip, icon, money, plural, relTime, shortPath, skillsOf, spinner, thumbnail, typedText, unwrapHc } from "./util.js";
 import { blocks, copyButton, diffView, outputBox, prose, textDiff } from "./rich.js";
 import { cardLive, defaultOpen, groupCards, groupSummary } from "./rows.js";
@@ -117,11 +117,11 @@ function user(it, c) {
   if (it.images) tags.push(h_flex().gap(4).items_center().child(icon("image", 11)).child(plural(it.images, "image")));
   // The actions sit left of the bubble, on its last line: no extra height.
   const b = SPACE.bubble;
-  const body = (key) => div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, text || " "));
+  const body = (key) => div().text_size(14).line_height(`${SPACE.lineH}px`).child(prose(`md-${it.id}${key}`, text || " ", c.openLink));
   const skills = skillsOf(it);
   // What the agent got for each skill opened, under the pills.
   const skillBody = skills.flatMap((s, i) => (s.body && c.expanded.has(skillKey(it, i))
-    ? [div().pl(12).border_l_1().border_color(t.border).text_size(12.5).line_height("19px").text_color(t.muted).child(prose(`skill-${it.id}-${i}`, s.body))]
+    ? [div().pl(12).border_l_1().border_color(t.border).text_size(12.5).line_height("19px").text_color(t.muted).child(prose(`skill-${it.id}-${i}`, s.body, c.openLink))]
     : []));
   // Skills: their pills, then the message: beside them when that is one short line,
   // else under them (as the bubble's own rows: a nested column sizes the text too narrow).
@@ -180,7 +180,7 @@ function report(it, from, text, c) {
         .when(long, (e) => e.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.dim)
           .child(open ? "Fold" : plural(lines.length, "line")).child(icon(open ? "chevron-up" : "chevron-down", 11)))))
       .child(div().border_t_1().border_color(c.line).px(12).py(8).text_size(13.5).line_height("20px")
-        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, shown || " ")))
+        .child(prose(`rp-${it.id}-${open ? 1 : 0}`, shown || " ", c.openLink)))
       .when(long && !open, (e) => e.child(div().id(`report-more-${it.id}`).px(12).pb(8).text_size(11.5).text_color(t.accent).cursor_pointer()
         .on_click((_e, cx) => c.toggle(`report:${it.id}`, cx)).child("Show all"))));
 }
@@ -217,7 +217,7 @@ export function thinking(it, c) {
         : div().flex_none().child(label))
       .when(secs != null, (e) => e.child(div().flex_none().text_color(t.dim).child(`${secs}s`))))
     .when(open, (e) => e.child(div().ml(9).mt(2).mb(6).pl(14).border_l_1().border_color(t.border).text_size(13).line_height("20px")
-      .text_color(t.dim).italic().child(prose(`th-${it.id}`, it.text || " "))));
+      .text_color(t.dim).italic().child(prose(`th-${it.id}`, it.text || " ", c.openLink))));
 }
 
 const TOOL_ICON = { bash: "terminal", read: "file-text", edit: "pencil", write: "file-plus", search: "search", web: "globe", agent: "bot", generic: "wrench" };
@@ -393,7 +393,7 @@ function custom(it, c) {
   return v_flex()
     .child(v_flex().gap(4).px(12).py(8).rounded(10).border_1().border_color(t.border)
       .child(div().text_size(11).text_color(t.dim).child(it.customType ?? "message"))
-      .child(div().text_size(13.5).child(TextView.markdown(`cu-${it.id}`, it.text || " ").selectable(true))));
+      .child(div().text_size(13.5).child(prose(`cu-${it.id}`, it.text || " ", c.openLink))));
 }
 
 // A subagent (ToolDetail "agent"): its description, then the steps its run

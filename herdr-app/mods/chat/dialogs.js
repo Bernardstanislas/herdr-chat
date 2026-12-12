@@ -81,7 +81,7 @@ export class DialogCard {
       .hover((s) => s.opacity(0.88)).on_click(fn).child(label);
     let body;
     if (d.method === "permission") return this.permissionView(d, pending, t, answer, c, btn);
-    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer));
+    if (d.method === "questions") return this.frame(d, pending, t, answer, "help", "cancel").children(this.form.view(t, answer, c));
     if (d.method === "select") {
       body = v_flex().gap(4).children((d.options ?? []).map((o, i) => h_flex().id(`dlg-opt-${i}`).min_h(30).px(10).py(5).gap(8).items_center()
         .rounded(7).border_1().border_color(i === this.sel ? t.accent : t.border).bg(t.background).cursor_pointer()
@@ -121,7 +121,7 @@ export class DialogCard {
           .on_click((_e, cx) => answer("cancel", null, cx)).child("Esc")))
       .when(Boolean(more), (e) => e.child(div().id(`dlg-more-${d.id}`).max_h(240).overflow_y_scroll().px(10).py(6).rounded(8).bg(t.background)
         .font_family(c.mono).text_size(11.5).text_color(t.muted).child(more)))
-      .when(Boolean(d.message), (e) => e.child(div().id(`dlg-message-${d.id}`).max_h(160).overflow_y_scroll().text_size(12.5).text_color(t.muted).child(prose(`dlg-message-md-${d.id}`, d.message))))
+      .when(Boolean(d.message), (e) => e.child(div().id(`dlg-message-${d.id}`).max_h(160).overflow_y_scroll().text_size(12.5).text_color(t.muted).child(prose(`dlg-message-md-${d.id}`, d.message, c.openLink))))
       .child(body);
   }
 
@@ -184,8 +184,8 @@ export class DialogCard {
       .children(diff ? [diff] : [])
       // A plan to approve (Claude's ExitPlanMode) is markdown: render it as such, scrolling when long.
       .when(Boolean(d.message), (e) => e.child(/\n|^#|\*\*/.test(d.message)
-        ? div().id("dlg-message").max_h(260).overflow_y_scroll().px(10).py(8).rounded(8).bg(t.background).text_size(13).child(prose(`dlg-md-${d.id}`, d.message))
-        : div().text_size(12.5).text_color(t.muted).child(prose(`dlg-md-${d.id}`, d.message))))
+        ? div().id("dlg-message").max_h(260).overflow_y_scroll().px(10).py(8).rounded(8).bg(t.background).text_size(13).child(prose(`dlg-md-${d.id}`, d.message, c.openLink))
+        : div().text_size(12.5).text_color(t.muted).child(prose(`dlg-md-${d.id}`, d.message, c.openLink))))
       .children(args ? [args] : [])
       .child(h_flex().gap(8).flex_wrap().children(choices.map(button)))
       .children(wrap ? [wrap] : [])
