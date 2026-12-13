@@ -888,6 +888,8 @@ export class Chat {
       this.schedule();
       return;
     }
+    // An agent may report the failed attempt as an errored message before retrying; a successful retry supersedes it.
+    if (ev.success) this.lastRunError = null;
     const text = ev.success ? `Retry succeeded (attempt ${ev.attempt ?? "?"}).` : `Retry failed: ${ev.error ?? "error"}`;
     if (this.retryNotice) this.timeline.updateNotice(this.retryNotice, { text, level: ev.success ? "info" : "error" });
     else this.timeline.addNotice(ev.success ? "info" : "error", "retry", text);
