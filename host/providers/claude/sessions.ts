@@ -1,12 +1,12 @@
 // Claude Code's session files: ~/.claude/projects/<cwd, non-alphanumerics → '-'>/<id>.jsonl
 // ($CLAUDE_CONFIG_DIR instead of ~/.claude), and the CLI's live-process registry
 // ~/.claude/sessions/<pid>.json.
-import { readdirSync, statSync, readFileSync, realpathSync, openSync, readSync, closeSync, existsSync } from "node:fs";
+import { readdirSync, statSync, readFileSync, realpathSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import type { SessionInfo, SessionScope } from "../types.ts";
-import { jsonlFiles, subdirs } from "../../jsonl.ts";
+import { eachLine, jsonlFiles, subdirs } from "../../jsonl.ts";
 import { typedSkills } from "./skills.ts";
 
 type Rec = Record<string, any>;
@@ -35,31 +35,22 @@ export function sessionIdOf(path: string): string {
   return basename(path).replace(/\.jsonl$/, "");
 }
 
-const MAX_READ = 32 * 1024 * 1024;
-
-/** The records of a transcript (at most 32 MiB of it); unparsable lines are skipped. */
+/**
+ * The records of a transcript, all of it (a long session's reaches 100 MB and more, its
+ * newest records are last), read line by line; unparsable lines are skipped.
+ */
 export function readTranscript(path: string): Rec[] {
-  let size: number;
+  const out: Rec[] = [];
   try {
-    size = statSync(path).size;
+    eachLine(path, () => true, (line) => {
+      if (!line.trim()) return;
+      try {
+        const r = JSON.parse(line);
+        if (r && typeof r === "object") out.push(r);
+      } catch {}
+    });
   } catch {
     return [];
-  }
-  const n = Math.min(size, MAX_READ);
-  const buf = Buffer.alloc(n);
-  const fd = openSync(path, "r");
-  try {
-    readSync(fd, buf, 0, n, 0);
-  } finally {
-    closeSync(fd);
-  }
-  const out: Rec[] = [];
-  for (const line of buf.toString("utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r === "object") out.push(r);
-    } catch {}
   }
   return out;
 }

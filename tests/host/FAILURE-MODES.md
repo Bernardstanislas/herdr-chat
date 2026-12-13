@@ -177,7 +177,7 @@ releases a mod's `net` socket once its build reloads or its view closes.
 | Steps follow result order, not the CLI's task-id order (a TaskCreated hook holds one result back) | the same test: task 3's result lands before task 2's |
 | A fork mixes the original's tasks with its own: Claude Code keys the list by session id, so the fork's starts empty and gives out id 1 again | the same test: the fork's first task replaces the plan, live and after a reload of the fork (its transcript holds the original's tasks) |
 | A subagent's TaskList: live it has only text, which the plan doesn't read; on resume its transcript resets the plan | not covered (the two differ only when the plan had drifted from the CLI's list) |
-| A transcript over 32 MiB: `readTranscript` reads only its first 32 MiB for the whole resumed timeline, so later tasks are missing from the plan and updates to them are dropped | not covered (pre-existing cap, `sessions.ts`) |
+| A transcript over 32 MiB: only its first 32 MiB is read, so the resumed timeline, the plan, the fork points and the picker row (count, a late title) stop before the newest turns | `claude-session.test.ts` "a transcript over 32 MiB is read whole": `readTranscript` reads it all, line by line (`jsonl.ts` `eachLine`; lines longer than its chunk) |
 
 ## Terminal
 

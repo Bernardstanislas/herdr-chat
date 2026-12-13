@@ -2,7 +2,7 @@
 // local commands and /compact, images, sessions/switch/new, the TUI hand-off.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { idle, strip, markers } from "./harness.ts";
 import { startClaude } from "../fake-claude/host.ts";
@@ -490,6 +490,55 @@ test("claude: a Code Mode session is listed by its messages, and switching to it
     assert.equal(c.state.sessionFile, own);
     await c.req("send", { text: "after the holder" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: after the holder"), 5000, "the chat's agent still answers");
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: a transcript over 32 MiB is read whole: the picker row, the resumed timeline and the fork points reach its last turn", async () => {
+  const h = await startClaude({ name: "claude-big-transcript", speed: 4, scenario: { default: [{ text: "ok: {prompt}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "hello" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: hello"), 5000);
+    // A long session as the CLI leaves it: early turns, then tens of MiB of records off the
+    // conversation chain (file-history snapshots), then the newest turns and a late /rename.
+    const id = "b16b16b1-0000-4000-8000-000000000110";
+    const file = join(dirname(c.state.sessionFile), `${id}.jsonl`);
+    const lines: string[] = [];
+    let parent: string | null = null;
+    const turn = (k: number, prompt: string) => {
+      const base = { sessionId: id, cwd: h.cwd, isSidechain: false, timestamp: new Date(Date.UTC(2026, 0, 1, 0, k)).toISOString() };
+      lines.push(JSON.stringify({ ...base, type: "user", uuid: `u${k}`, parentUuid: parent, message: { role: "user", content: prompt } }));
+      lines.push(JSON.stringify({ ...base, type: "assistant", uuid: `a${k}`, parentUuid: `u${k}`, message: { id: `msg_${k}`, role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: `Answer ${k}.` }], stop_reason: "end_turn" } }));
+      parent = `a${k}`;
+    };
+    turn(1, "Plan the rollout");
+    turn(2, "Start phase one");
+    const blob = "x".repeat(3 * 1024 * 1024); // lines longer than the reader's chunk
+    for (let i = 0; i < 11; i++) lines.push(JSON.stringify({ type: "file-history-snapshot", messageId: `s${i}`, snapshot: { trackedFileBackups: { [`f${i}.md`]: { content: blob } } }, isSnapshotUpdate: false }));
+    turn(3, "Start phase two");
+    turn(4, "Write the release notes");
+    lines.push(JSON.stringify({ type: "custom-title", customTitle: "Coordinator", sessionId: id }));
+    writeFileSync(file, lines.join("\n") + "\n");
+    assert.ok(statSync(file).size > 32 * 1024 * 1024, "the transcript is over 32 MiB");
+
+    let listed: any;
+    for (let i = 0; i < 100 && !listed; i++) {
+      const d = await c.req("sessions", { refresh: i === 0 });
+      if (!d.loading) listed = d.sessions;
+      else await new Promise((r) => setTimeout(r, 100));
+    }
+    const row = listed.find((s: any) => s.path === file);
+    assert.deepEqual([row?.name, row?.firstMessage, row?.messageCount], ["Coordinator", "Plan the rollout", 8], "the picker row: the late title, the first prompt, all 8 messages");
+
+    await c.req("switch_session", { path: file });
+    await c.waitFor((x) => idle(x) && x.state.sessionFile === file && x.items.some((i) => i.kind === "user"), 20_000, "resumed");
+    assert.deepEqual(c.items.filter((i) => i.kind === "user").map((i) => i.text), ["Plan the rollout", "Start phase one", "Start phase two", "Write the release notes"]);
+    assert.equal(c.items.filter((i) => i.kind === "assistant").at(-1)?.text, "Answer 4.");
+    const { points } = await c.req("fork_points", {});
+    assert.equal(points[0]?.text, "Write the release notes", "the newest prompt is a fork point");
   } finally {
     await h.stop();
   }
