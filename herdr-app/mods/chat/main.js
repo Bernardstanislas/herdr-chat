@@ -138,7 +138,8 @@ export default class HerdrChat extends View {
       onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
       onPasteOther: (cx) => this.pasteImage(cx),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
-      onRemoveChip: (ch) => this.req("detach_image", { path: ch.path }).catch(() => {}),
+      // A paste still being saved has no file yet: pasteImage detaches the one that comes.
+      onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
       skills: () => this.commandList().filter((c) => c.source === "skill").map((c) => ({ command: c.name, name: c.name.replace(/^skill:/, "") })),
     });
     this.conn = new Connection({
@@ -932,6 +933,8 @@ export default class HerdrChat extends View {
   // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
   // A follow-up taken out of its lane for editing goes back to it on Enter (its lane never changes implicitly).
   send(cx, mode = "auto") {
+    // A pasted image still being saved has no file to send yet: the message waits for it, as typed.
+    if (this.composer.chips.some((c) => !c.path)) return this.flash("Attaching the pasted image…", cx);
     const editing = this.editingQueued;
     if (mode === "auto" && editing?.lane === "followUp") mode = "followUp";
     this.editingQueued = null;
@@ -1020,20 +1023,17 @@ export default class HerdrChat extends View {
     this.fire("send", { text: `/${name}${rest ? " " + rest : ""}`, mode: "auto" }, cx);
   }
 
-  // A clipboard the host can't read at all (Linux: no wl-paste or xclip, no display) answers an
-  // error that says why, shown as it is; an empty one, "no image".
+  // The chip shows at once, pending, while the host saves the clipboard's image (a large one takes
+  // seconds), and gets its file when the host answers. Its label stays "Pasted image": the saved file's name is made up. A clipboard the host can't read at all (Linux:
+  // no wl-paste or xclip, no display) answers an error that says why, shown as it is; an empty one, "no image".
   pasteImage(cx) {
-    cx.spawn(async (cx) => {
-      try {
-        const d = await this.req("clipboard_image", {}, cx);
-        if (d?.path) this.composer.addChip(d.path, { size: d.size ?? null });
-        else this.flash("The clipboard has no image", cx);
-      } catch (e) {
-        this.flash(message(e), cx);
-      }
-      this.debug.mark();
-      cx.notify();
-    });
+    const chip = this.composer.addChip(null, { pending: true, label: "Pasted image" });
+    this.debug.mark();
+    cx.notify();
+    this.settleChip(chip, this.req("clipboard_image", {}, cx).then((d) => {
+      if (!d?.path) throw new Error("The clipboard has no image");
+      return d;
+    }), cx);
   }
 
   drop(paths, cx) {
@@ -1053,18 +1053,24 @@ export default class HerdrChat extends View {
   }
 
   // A dropped image's chip holds the dropped file until the host has made the chat's copy
-  // (attach_image), which the chip can show: a send in between carries the file itself, and a copy
-  // the chip no longer holds goes again. A file the host refuses leaves with its reason. An older
+  // (attach_image), which the chip can show: a send in between carries the file itself. An older
   // host has no attach_image: the chip keeps the file.
   attachImage(chip, cx) {
+    this.settleChip(chip, this.req("attach_image", { path: chip.path }, cx), cx);
+  }
+
+  // A pending chip gets the file the host made (`request`: {path, size}). A chip removed meanwhile (or
+  // sent away with a cleared composer) lets go of that file; a failure takes the chip away, with its reason.
+  settleChip(chip, request, cx) {
     cx.spawn(async (cx) => {
       try {
-        const { path, size } = await this.req("attach_image", { path: chip.path }, cx);
+        const { path, size } = await request;
         if (this.composer.chips.includes(chip)) Object.assign(chip, { path, size: size ?? null });
         else this.req("detach_image", { path }).catch(() => {});
       } catch (e) {
         const i = this.composer.chips.indexOf(chip);
-        if (i >= 0 && !/^Unknown op/.test(message(e))) {
+        // An older host without the op: a chip that holds a file keeps it; a paste's has none to keep.
+        if (i >= 0 && !(chip.path && /^Unknown op/.test(message(e)))) {
           this.composer.removeChip(i);
           this.flash(message(e), cx);
         }
@@ -1787,7 +1793,7 @@ export default class HerdrChat extends View {
         }
         if (what.startsWith("enlarge:chip:")) {
           const ch = this.composer.chips[Number(what.slice(13))];
-          if (ch) this.enlarge(ch.path, ch.size, cx);
+          if (ch?.path) this.enlarge(ch.path, ch.size, cx);
           break;
         }
         if (what.startsWith("chip-x:")) {
@@ -2163,7 +2169,7 @@ export default class HerdrChat extends View {
       hasOlder: this.store.hasOlder, held: this.store.held, loadingOlder: this.loadingOlder || Boolean(this.olderWanted),
       expanded: [...this.expanded], full: [...this.full.keys()],
       sticky: this.timeline.sticky, top: Math.round(this.timeline.top), viewH: this.timeline.viewH, scale: uiScale(), rowsAt: this.timeline.rowsAt(), shown: this.timeline.shown,
-      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
+      composer: { text: this.composer.value, pills: this.composer.tokens().map((x) => ({ ...x.range, id: x.token.id, label: x.token.label ?? null })), cursor: this.composer.cursor, message: this.composer.message(), chips: this.composer.chips.map((c) => c.path), pending: this.composer.chips.filter((c) => c.pending).length, chipImages: this.composer.chips.map((c) => homeRel(c.path, appHome())), chipSizes: this.composer.chips.map((c) => c.size), chipsDrawn: this.composer.drawn, focused: this.composer.focused, context: this.composer.context(), history: this.composer.history ? this.composer.history.i : null },
       menu: m ? { kind: m.kind, query: m.query, start: m.start ?? null, sel: m.sel, top: m.top ?? 0, count: m.items.length,
         items: m.items.slice(0, 12).map((x) => (typeof x === "string" ? x : x.name)) } : null,
       picker: this.picker ? pickerDump(this.picker) : null,

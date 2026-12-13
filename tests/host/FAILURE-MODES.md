@@ -70,7 +70,7 @@ the test that has to catch it; "not covered" rows are known gaps
 | Abort while a dialog is open hangs Pi | `steer-abort.test.ts` "Esc while a dialog is open" |
 | A steer shows up twice (queue strip and timeline) or never | `steer-abort.test.ts` "steer during a tool": queue strip while queued, then one `queued` user item |
 
-## Composer images (`attachments.test.ts`; E2E `thumb`)
+## Composer images (`attachments.test.ts`; E2E `thumb`, `paste`)
 
 | Failure | Test |
 |---|---|
@@ -84,6 +84,10 @@ the test that has to catch it; "not covered" rows are known gaps
 | A dropped file that isn't an image (or can't be read) staged anyway, or refused without a word | `attach_image` rejects a `.txt`, a `.png` that isn't one, a missing file, with `send`'s messages; E2E `thumb`: the drop shows the reason at once and makes no chip |
 | A dropped file whose name is too long for the copy's prefix | `attach_image` shortens the name and keeps its extension |
 | A drop, then Enter before the copy is made: the message goes without the image, which lands in the next one | E2E `thumb`: with the host paused, drop then send: the message carries the image, the composer stays empty |
+| A paste that shows nothing until the host has saved a large image, so it looks lost | E2E `paste` (Linux/box: a clipboard owner that hands the PNG over 3 s late): a pending chip with the spinner at once, then the thumbnail |
+| A paste, then Enter before the image is saved: the message goes without it, or the image is lost | E2E `paste`: Enter flashes "Attaching the pasted image…", nothing is sent, text and chip stay; sent together once saved |
+| ✕ on a pending paste: the chip comes back, or the file the host saves after is left behind | E2E `paste`: no chip after the late answer, and the late file is removed (`detach_image`) |
+| A paste of an empty clipboard leaving a pending chip | E2E `paste`: the chip goes, "The clipboard has no image" |
 | ✕ deleting the person's own file | `detach_image` on the dropped file leaves it; E2E `thumb` checks the dropped file after ✕ |
 | ✕ deleting a file a held follow-up or a queued steer still sends | both keep their images through `detach_image`; after `queue_edit` takes the follow-up back, ✕ removes it |
 | A host that ends while the chat stays open deleting the composer's images (a take-over's `shutdown`, a restart that falls back to a kill) | `take_over` from another chat, then SIGTERM: the files stay, and the next host has them; E2E `thumb`: `hc kill` on the host, Restart, the chip's image is sent |
