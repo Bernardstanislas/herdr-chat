@@ -411,6 +411,7 @@ open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(
 EOF
   attachments() { ls "$STATE/attachments/$CHAT" 2>/dev/null | wc -l | tr -d ' '; }
   pending() { d 'd["composer"].get("pending", 0)'; }
+  drawn() { d 'd["composer"]["chipsDrawn"][0]'; }
   HPID=$(reg "$CHAT" pid)
   H0=$(d 'd["bottomH"]')
   # SIGSTOP: a host busy copying a large file, for as long as the checks need.
@@ -418,6 +419,7 @@ EOF
   cmd "drop:$PROJ/thumb.png"
   until_ '[ "$(d "len(d[\"composer\"][\"chips\"])")" = 1 ]' 3 && ok "the chip is there at once, before the host has copied the file" \
     || { kill -CONT "$HPID"; fail "no chip while the host copies the file"; }
+  expect '[ "$(drawn)" = spinner ]' "it spins while the host copies the file" 3
   H1=null
   if [ "$H0" != null ] && until_ '[ "$(d "d[\"bottomH\"]")" != "$H0" ]' 3; then H1=$(d 'd["bottomH"]'); fi
   shot thumb-0-copying 0.4
@@ -427,6 +429,7 @@ EOF
   REL=$(d 'd["composer"]["chipImages"][0]')
   cmp -s "$HERDR_APP_HOME/$REL" "$PROJ/thumb.png" && ok "its thumbnail draws a copy of the file under the app home ($REL)" \
     || fail "the chip draws no image: chipImages $(d 'd["composer"].get("chipImages")')"
+  expect '[ "$(drawn)" = thumbnail ]' "the spinner became the thumbnail" 3
   shot thumb-1-chip 1.2
   H2=$(d 'd["bottomH"]')
   if [ "$H1" = null ]; then skip "the composer's height (no frames)"
@@ -518,14 +521,17 @@ EOF2
   attachments() { ls "$STATE/attachments/$CHAT" 2>/dev/null | wc -l | tr -d ' '; }
   pending() { d 'd["composer"].get("pending", 0)'; }
   chips() { d 'len(d["composer"]["chips"])'; }
+  drawn() { d 'd["composer"]["chipsDrawn"][0]'; }
   # The host gets the clipboard's image 3 s after it asks: a large screenshot's read and save.
   slowclip() { rm -f "$BASE/slowclip.ready"; python3 "$E2E/slowclip.py" "$PROJ/paste.png" 3 "$BASE/slowclip.ready" >>"$LOG" 2>&1 & until_ '[ -f "$BASE/slowclip.ready" ]' 5; }
   paste() { cmd focus; sleep 0.3; keys 56:shift 9:ctrl; }
   slowclip || fail "the box's clipboard holds the image"
   paste
   expect '[ "$(chips)" = 1 ] && [ "$(pending)" = 1 ]' "a pending chip, before the host has the image" 1
+  expect '[ "$(drawn)" = spinner ]' "it shows the spinner, not a blank image" 1
   shot paste-0-saving 0.3
   expect '[ "$(pending)" = 0 ] && [ "$(d "d[\"composer\"][\"chipImages\"][0]")" != null ]' "the chip gets the saved image" 6
+  expect '[ "$(drawn)" = thumbnail ]' "the spinner became the image's thumbnail" 3
   cmp -s "$HERDR_APP_HOME/$(d 'd["composer"]["chipImages"][0]')" "$PROJ/paste.png" && ok "its thumbnail draws the pasted image" || fail "chipImages $(d 'd["composer"]["chipImages"]')"
   cmd "click:chip-x:0"
   expect '[ "$(chips)" = 0 ] && [ "$(attachments)" = 0 ]' "✕ removes it and its file" 5
