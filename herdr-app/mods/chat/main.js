@@ -1005,7 +1005,7 @@ export default class HerdrChat extends View {
   }
 
   // The chip shows at once, pending, while the host saves the clipboard's image (a large one takes
-  // seconds), and gets its file when the host answers. A clipboard the host can't read at all (Linux:
+  // seconds), and gets its file when the host answers. Its label stays "Pasted image": the saved file's name is made up. A clipboard the host can't read at all (Linux:
   // no wl-paste or xclip, no display) answers an error that says why, shown as it is; an empty one, "no image".
   pasteImage(cx) {
     const chip = this.composer.addChip(null, { pending: true, label: "Pasted image" });
