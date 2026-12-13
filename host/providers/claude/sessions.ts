@@ -36,8 +36,8 @@ export function sessionIdOf(path: string): string {
 }
 
 /**
- * The records of a transcript, all of it (a long session's reaches 100 MB and more, its
- * newest records are last), read line by line; unparsable lines are skipped.
+ * The records of a whole transcript, read line by line; unparsable lines are skipped.
+ * A long session's transcript can pass 100 MB, with the newest records last.
  */
 export function readTranscript(path: string): Rec[] {
   const out: Rec[] = [];
