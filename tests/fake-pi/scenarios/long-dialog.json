@@ -2,6 +2,31 @@
  "description": "A select whose title is a whole prompt: a 64-line command (as Pi extensions put it in ctx.ui.select(title, options)). The card must stay inside the window with its options visible.",
  "prompts": [
   {
+   "match": "pick a branch",
+   "steps": [
+    {
+     "dialog": {
+      "method": "select",
+      "title": "Which branch should the release be cut from?",
+      "options": [
+       "main, as it is now: every change merged since the last release goes out, including the half-finished billing migration behind its flag",
+       "release/2026-12, the branch QA signed off on last Thursday, with the two hotfixes for the invoice totals and the currency rounding cherry-picked onto it since then",
+       "Neither: hold the release until the billing migration is done and tested end to end, and write to the customers who are waiting on the rounding fix to say when it lands"
+      ]
+     },
+     "then": {
+      "*": [
+       {
+        "assistant": {
+         "text": "Cutting it from {answer}."
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
    "match": ".",
    "steps": [
     {

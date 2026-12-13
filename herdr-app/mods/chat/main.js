@@ -53,6 +53,7 @@ import { TermBar } from "./termbar.js";
 import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
 
 const COL_MAX = 800;
+const TIMELINE_MIN = 120; // px of chat a tall dialog card leaves on screen (its list scrolls instead)
 const FAST_MS = 10_000; // how long a new chat or host is polled fast (100 ms) for its place and its host's hiding
 const APP_READ_AFTER_ECHO = 380; // ms from seeing a label echo to just before the app's next read (beforeAppRead)
 let VIEWS = 0;
@@ -1457,7 +1458,7 @@ export default class HerdrChat extends View {
       if (a === "herdrchat_enter") {
         if (dlg.method === "select") this.answer("value", dlg.options[this.dialog.sel], cx);
         else this.answer("confirm", this.dialog.sel === 0, cx);
-      } else if (n) this.dialog.sel = (this.dialog.sel + (a === "herdrchat_up" ? -1 : 1) + n) % n;
+      } else if (n) { this.dialog.sel = (this.dialog.sel + (a === "herdrchat_up" ? -1 : 1) + n) % n; this.dialog.reveal(); }
     } else if (pk) {
       if (a === "herdrchat_up") pk.move(-1);
       else if (a === "herdrchat_down") pk.move(1);
@@ -1502,6 +1503,7 @@ export default class HerdrChat extends View {
       else if (digit) this.dialog.form.digit(Number(digit[1]));
       else if (key) { const ans = this.dialog.form.key(key); if (ans) this.answer("answers", ans, cx); }
       else return false;
+      this.dialog.reveal(); // the highlight's question on screen, when the card scrolls
       return true;
     }
     return false;
@@ -2384,22 +2386,28 @@ export default class HerdrChat extends View {
     if (empty) {
       // Startup notices (an extension's warning) don't end the empty state: they show under it.
       const notes = rows.filter((r) => r.kind === "item" && r.item.kind === "notice").slice(-3);
+      // min_h(0) down to `bottom`, the rest flex_none: a dialog taller than the chat scrolls its list
+      // here too (dialogs.js), and its Submit and the composer stay on screen.
       return this.hud(root.child(v_flex().flex_1().min_h(0).justify_center().pb(40)
-        .child(this.column(v_flex().gap(18).child(emptyState(this, t)).child(bottom)
-          .when(notes.length > 0, (e) => e.child(v_flex().gap(2).children(notes.map((r) => row(r, c)))))))));
+        .child(this.column(v_flex().min_h(0).gap(18).child(div().flex_none().child(emptyState(this, t))).child(bottom.min_h(0))
+          .when(notes.length > 0, (e) => e.child(v_flex().flex_none().gap(2).children(notes.map((r) => row(r, c)))))).min_h(0))));
     }
     const timeline = this.timeline.view(rows, (r) => this.column(row(r, c)), {
       onNearTop: () => this.wantOlder(),
       thumb: alpha(t.muted, 0.35),
     });
     return this.hud(root
-      .child(div().relative().flex_1().min_h(0).flex().flex_col()
+      // min_h: a dialog card taller than the chat gives way first (its list scrolls), and the chat keeps
+      // a few lines to read (#52).
+      .child(div().relative().flex_1().min_h(TIMELINE_MIN).flex().flex_col()
         .child(timeline)
         // Scrolled up: a band of background at the bottom edge, so ↓ Latest sits on it, never on text.
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().bottom(0).left(0).right(0).h(16).bg(alpha(t.background, 0.92)))))
       // ↓ Latest sits on the timeline's bottom edge, over the gap above the composer, not the text.
       // pt: room between the last output and the composer (feedback row 5)
-      .child(div().relative().flex_none().pt(20).pb(6).child(this.column(bottom))
+      // It shrinks to the chat's height when a dialog card is taller than that (many questions, long
+      // options): the card's list scrolls (dialogs.js), and its Submit and the composer stay on screen.
+      .child(div().relative().flex_shrink_1().min_h(0).flex().flex_col().pt(20).pb(6).child(this.column(bottom).min_h(0))
         .when(!this.timeline.sticky, (e) => e.child(div().absolute().top(-14).left(0).right(0).flex().justify_center()
           .child(h_flex().id("latest").h(26).px(11).gap(6).items_center()
             .rounded(13).bg(t.popover).border_1().border_color(t.input).text_size(12).text_color(t.foreground).cursor_pointer().shadow_md()

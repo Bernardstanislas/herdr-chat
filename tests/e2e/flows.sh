@@ -46,7 +46,6 @@ if want long-dialog; then
   step "long-dialog: a select with a whole command as its title keeps its options and the chat in view"
   CHAT=$(open_chat long-dialog long-dialog)
   ready
-  visible
   V0=$(d 'd["viewH"]')
   send_text "rewrite the guard"
   expect '[ "$(d "d[\"dialog\"][\"method\"]")" = select ]' "the select is open" 10
@@ -65,7 +64,57 @@ if want long-dialog; then
   keys_or enter '[ "$(d "d[\"lastAnswer\"][\"value\"]")" = "Allow once" ]' "key:enter" "Enter picked Allow once" quick
   expect '[ "$(d "d[\"dialog\"]")" = null ] && [ "$(phase)" = idle ]' "the card closed and the run settled" 10
   shot long-dialog-2-answered 0.4
-  hidden
+
+  step "long-dialog: a select whose options are whole sentences wraps them inside the card"
+  send_text "pick a branch"
+  expect '[ "$(d "d[\"dialog\"][\"method\"]")" = select ]' "the select is open" 10
+  shot long-dialog-3-sentences 0.8
+  # The card's right edge is the column's (≤ 800 px, centered in the chat); right of it, to the pane's
+  # edge, is background. An option that doesn't wrap draws its text there.
+  if ! needs_frames "the options' wrap"; then :
+  else
+    OUT_PX=$(python3 - "$ART/long-dialog-3-sentences.png" "$E2E" <<'EOF'
+import sys; sys.path.insert(0, sys.argv[2]); import png
+data, w, h, rb = png.rgba(sys.argv[1])
+# The chat pane is the window right of the 268 px sidebar; the column is centered in it.
+pane_l, pane_r = 278, w - 10
+col_r = (pane_l + pane_r) // 2 + 400
+n = 0
+for y in range(90, h - 60):
+    for x in range(col_r + 10, pane_r - 12):
+        o = y * rb + x * 4
+        if (data[o] + data[o + 1] + data[o + 2]) / 3 > 120: n += 1
+print(n)
+EOF
+)
+    [ "${OUT_PX:-1}" -le 20 ] && ok "the options wrap: nothing is drawn right of the card ($OUT_PX px)" || fail "an option runs past the card's right edge ($OUT_PX light px right of it)"
+  fi
+  cmd focus; sleep 0.3
+  keys_or "down enter" '[ "$(d "d[\"lastAnswer\"][\"value\"]" | cut -c1-14)" = "release/2026-1" ]' "key:down;key:enter" "↓ Enter picked the second option" quick
+  expect '[ "$(d "d[\"dialog\"]")" = null ] && [ "$(phase)" = idle ]' "the card closed and the run settled" 10
+
+  step "long-dialog: Claude asks four questions of four options: the card fits, its questions scroll"
+  CHAT=$(open_chat_p four claude e2e)
+  ready
+  send_text "plan the service"
+  expect '[ "$(d "(d[\"dialog\"] or {}).get(\"method\")")" = questions ]' "the questions card is open" 10
+  shot long-dialog-4-questions 0.8
+  BH=$(d 'd["bottomH"]'); VH=$(d 'd["viewH"]')
+  note "chat bottom $BH px, timeline $VH px, window $E2E_WIN_H px"
+  if [ "$BH" = null ] || [ "$VH" = null ]; then skip "the card's height (no frames)"
+  else
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) <= float(sys.argv[2]) - 130 else 1)' "$BH" "$E2E_WIN_H" \
+      && ok "the card, its Submit and the composer fit the chat ($BH px)" || fail "the card runs past the chat: $BH px in a $E2E_WIN_H px window"
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 120 else 1)' "$VH" \
+      && ok "the timeline keeps $VH px" || fail "the card squeezed the timeline to $VH px"
+  fi
+  cmd focus; sleep 0.3
+  # 1 picks the first option and moves on to the next question (scrolled into view); the fourth 1 answers the card.
+  keys_or "text:1 text:1 text:1" '[ "$(d "d[\"dialog\"][\"cursor\"][\"q\"]")" = 3 ]' "key:digit_1;key:digit_1;key:digit_1" "1 three times answers three questions; the fourth is highlighted"
+  shot long-dialog-5-fourth 0.6
+  keys_or "text:1 enter" '[ "$(d "d[\"dialog\"]")" = null ]' "key:digit_1;key:enter" "1, Enter: the last question answered, the card submitted"
+  expect 'grep control_response "$BASE/fake-claude.log" | tail -1 | grep -q Kubernetes' "the four answers reached Claude" 5
+  expect '[ "$(phase)" = idle ]' "done" 15
 fi
 
 # --- flow: Esc mid-tool, with a steer queued ---------------------------------------------------

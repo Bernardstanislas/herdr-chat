@@ -126,6 +126,41 @@
    ]
   },
   {
+   "match": "plan the service",
+   "once": false,
+   "steps": [
+    {
+     "question": {
+      "questions": [
+       { "question": "Which database should the billing service use?", "header": "Database", "multiSelect": false, "options": [
+        { "label": "Postgres", "description": "What the other services use: one more schema on the shared cluster, backed up nightly." },
+        { "label": "SQLite", "description": "One file next to the service, no server, but no replicas either." },
+        { "label": "DynamoDB", "description": "Managed and scales on its own; the team has not run it before." },
+        { "label": "MySQL", "description": "The legacy billing system's database, which we could reuse as it is." } ] },
+       { "question": "Which queue should carry the invoice events?", "header": "Queue", "multiSelect": false, "options": [
+        { "label": "SQS", "description": "Managed, at-least-once delivery, what the orders service already uses." },
+        { "label": "Kafka", "description": "Ordered and replayable, but a cluster someone has to look after." },
+        { "label": "Redis streams", "description": "Already running for the cache; durability depends on its settings." },
+        { "label": "None", "description": "Call the invoicing service directly and retry on failure." } ] },
+       { "question": "Where should the service cache exchange rates?", "header": "Cache", "multiSelect": false, "options": [
+        { "label": "In memory", "description": "Per process, refreshed every hour; lost on every deploy." },
+        { "label": "Redis", "description": "Shared by every instance, one more network hop per lookup." },
+        { "label": "The database", "description": "A table refreshed by a job; no new infrastructure at all." },
+        { "label": "No cache", "description": "Ask the rates provider each time and pay for every call." } ] },
+       { "question": "How should the service be deployed?", "header": "Deploy", "multiSelect": false, "options": [
+        { "label": "Kubernetes", "description": "The shared cluster, with the same Helm chart as the other services." },
+        { "label": "Lambda", "description": "No servers to run; cold starts on the first invoice of the day." },
+        { "label": "A VM", "description": "One machine the team patches by hand, like the legacy system." },
+        { "label": "Fly.io", "description": "Simple to start with, but a new vendor for the security review." } ] }
+      ]
+     }
+    },
+    {
+     "text": "Planned."
+    }
+   ]
+  },
+  {
    "match": "ask me",
    "once": false,
    "steps": [
