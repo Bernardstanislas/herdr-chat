@@ -209,7 +209,8 @@ Each item has `id` (stable for its lifetime), `kind` and `ts` (epoch ms).
 type Item =
   | { id; kind: "user"; ts; text: string; images: number; imagePaths?: string[];
       imageSizes?: ({ w: number; h: number } | null)[];   // v3.7: pixel size of each of imagePaths
-      source: "composer" | "external" | "queued" | "extension"; from?: string;
+      source: "composer" | "external" | "queued" | "extension";
+      from?: string;             // v3.12: who sent it when not the person: an `hc send` sender ("t7 review"), "an extension", "a background task"
       skills?: { name: string; command: string; path?: string; body?: string }[];   // v3.8
       skill?: { name: string; command: string; path?: string; body?: string } }     // the first of skills, for mods before v3.8
   | { id; kind: "assistant"; ts; text: string; streaming: boolean;
@@ -367,11 +368,11 @@ commands, prompt templates and `skill:` commands.
   `ESC ] 7501 ; state=…:app=pi[:msg=<base64>] ESC \`.
 - **Input (stdin, raw mode, bracketed paste on with `ESC[?2004h`):** text
   pasted by `hc send` is submitted on `\r` as `send` with
-  `source: "external"`. A leading `<hc from="t7 name">…</hc>` sets `from`.
+  `source: "external"`. A leading `<hc from="t7 name">…</hc>` sets `from` (v3.12: the sender).
   `ESC` alone or `Ctrl-C` → `abort`.
 - **Title (stdout):** OSC 0 with the chat's title. That is the session name, else the extension `setTitle`, else the first user message trimmed to 60 chars, else "Pi". Herdr names notifications after it.
 - **Screen:** an append-only plain transcript for `hc read`:
-  `> user text`, the final assistant text, one line per tool
+  `> user text` (`> [t7 review] user text` for a message from another agent, v3.12), the final assistant text, one line per tool
   (`· $ ls -la ✓`), notices. No full-screen redraw.
 
 ## Limits
@@ -768,3 +769,14 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The mod.** A chip after the context meter, at the full tier only, for the windows whose `resetsAt` hasn't passed (one that has is gone at the next redraw: its number is the old window's): two as `5h 12% · week 57%` when they fit after the chips before it (`chrome.js` `fitLimits`): the first two, or the first and the most used one when that isn't among them (a third window at 95 % is never hidden). Else the most used alone, else no chip. Dim, amber past 75 %, red past 90 % of the most used window (the ring's colours; it is always one of those shown). The limits and the statuses fit inside the same right-hand reserve (`FOOTER_RESERVE`), so a chip that doesn't fit is dropped, not clipped. Its tooltip says where the numbers come from and when each window starts over: `Usage limits from Claude Code · 5h: 12% used, resets 14:32 · week: 57% used, resets Fri 10:00`. `footerChips` (the dump) has `limits` only when the chip is drawn, and `footerLimits` has its `{text, tip}`.
 - **A narrow footer.** The limits go first: two windows, then the most used one, then none (they also go below the full tier). Then the cost (gone at md), and the context meter last (a bare ring from sm). Extension statuses take what's left after all of them, and a chip added before the limits (PR #81's prompt-cache countdown) adds its width to what they must fit after (`chrome.js` `chipsW`).
 - **Hiding the cost or the limits.** The person's settings.json `"cost": false` hides the cost: the footer's chip and tooltip, and each run's footer row (`main.js` `costShown()`). `"limits": false` hides the limits chip (`limitsShown()`; none before the settings are read, so a restored chat's chip doesn't flash). Both come from the config the chat already reads (`update.js` `Updater.cfg`, `connection.js` `readConfig`: when the chat opens and on each host welcome). Mod only, no wire change.
+
+## v3.12: the sender of a user message
+
+- **The host decides it, once** (`host/sender.ts` `senderOf`, applied by the timeline as it adds a user item, live and from `history()`). A user item's `from` is set when the message is not the person's:
+  - an `hc send` sender: the `<hc from="…">` envelope's, whichever way the message came (the host's terminal, an extension, the agent's history);
+  - the sender the adapter names for a message the agent's own route brought in (`user_message.from`; `source: "extension"`): `"an extension"` for a Pi extension's `sendUserMessage` (the only user message nobody sent that Pi's RPC mode has) and a Codex sub-thread's, `"a background task"` for Claude Code's `<task-notification>` wake-up.
+  Without `from`, the person sent it (`composer`, `queued`, `external`: an `hc send` without an envelope, text typed in the agent's TUI, a send the chat stopped tracking). An echo the chat didn't send and the adapter doesn't name is `external`, not another agent's.
+- **History.** Pi's session stores no sender on a user message, so after a reload an extension's message shows as the person's (a bubble); an `hc` report keeps its sender (its envelope is in the text). Codex's history keeps a sub-thread's.
+- **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
+- **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
+- **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.

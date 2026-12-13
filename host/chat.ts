@@ -12,6 +12,7 @@ import { toSpans, toSpanLines, stripAnsi } from "./ansi.ts";
 import type { Span } from "./ansi.ts";
 import { mergeCommands, parseBuiltin, builtins } from "./commands.ts";
 import { splitSkills, typedText } from "./skill.ts";
+import { parseHcEnvelope } from "./sender.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
 import type { Command } from "./commands.ts";
 import { takeLock, releaseLock, readLock, pidAlive, processRuns, processStamp, readRegistry, servesChat } from "./registry.ts";
@@ -785,8 +786,11 @@ export class Chat {
   /** The lanes: the agent's queue, then the follow-ups the host holds, with each one's id, sender and whether it can be taken back. */
   private publishQueue(): void {
     const ev = this.agentQueue;
-    const steering = ev.steering;
-    const followUp = [...ev.followUp, ...this.held.map((h) => h.text)];
+    // A queued text in an `hc send` envelope (one the agent queued itself) shows without it, its sender in `…From`.
+    const steeringEnv = ev.steering.map((x) => parseHcEnvelope(x));
+    const followUpEnv = [...ev.followUp, ...this.held.map((h) => h.text)].map((x) => parseHcEnvelope(x));
+    const steering = steeringEnv.map((e) => e.text);
+    const followUp = followUpEnv.map((e) => e.text);
     if (!steering.length && !followUp.length) {
       this.set({ queue: { steering: [], followUp: [] } });
       return;
@@ -798,8 +802,8 @@ export class Chat {
       steering, followUp, steeringIds, followUpIds,
       steeringRemovable: steeringIds.map((id) => this.removable(id)), followUpRemovable: followUpIds.map((id) => this.removable(id)),
     };
-    const steeringFrom = steeringIds.map(fromOf);
-    const followUpFrom = followUpIds.map(fromOf);
+    const steeringFrom = steeringIds.map((id, i) => fromOf(id) ?? steeringEnv[i]!.from ?? null);
+    const followUpFrom = followUpIds.map((id, i) => fromOf(id) ?? followUpEnv[i]!.from ?? null);
     if ([...steeringFrom, ...followUpFrom].some(Boolean)) Object.assign(q, { steeringFrom, followUpFrom });
     this.set({ queue: q });
   }
@@ -942,7 +946,9 @@ export class Chat {
     const shown = p?.item ? this.timeline.get(p.item) : undefined;
     const { text, skills } = this.withSkills(ev.text, ev.skills);
     if (shown?.kind === "user") this.timeline.confirmUser(shown, text, ev.imageBlocks ?? [], ev.ts, skills);
-    else this.timeline.addUser(text, ev.images, p ? p.source : "extension", p?.from, ev.ts ?? Date.now(), ev.imageBlocks ?? [], skills);
+    // Not one the chat sent: the agent's own route when the adapter names its sender (an extension, a
+    // background task), else from outside (typed in the agent's TUI, a send the chat no longer tracks).
+    else this.timeline.addUser(text, ev.images, p ? p.source : ev.from ? "extension" : "external", p?.from ?? ev.from, ev.ts ?? Date.now(), ev.imageBlocks ?? [], skills);
     if (p?.from) this.setCause(`Started by a message from ${p.from}.`);
     else if (!p && this.adapter.unsentMessageCause) this.setCause(this.adapter.unsentMessageCause);
     this.schedule();

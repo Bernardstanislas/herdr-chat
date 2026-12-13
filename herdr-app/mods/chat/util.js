@@ -244,12 +244,6 @@ export function shortPath(p, cwd) {
   return rest ? rest : p;
 }
 
-// `<hc from="t7 name">text</hc>` → {from, text} (hc send's envelope).
-export function unwrapHc(text) {
-  const m = /^\s*<hc from="([^"]*)"[^>]*>([\s\S]*?)<\/hc>\s*$/.exec(text ?? "");
-  return m ? { from: m[1], text: m[2] } : { from: null, text: text ?? "" };
-}
-
 // The skills a user message ran, in order (a host before v3.8 sends one, as `skill`).
 export function skillsOf(it) {
   return it?.skills ?? (it?.skill ? [it.skill] : []);

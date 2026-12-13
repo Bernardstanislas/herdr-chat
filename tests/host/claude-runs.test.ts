@@ -325,6 +325,8 @@ test("claude: a turn nobody sent (a background task wakes the agent) shows as an
     assert.equal(notice.text, "Started by a background task.");
     const wake = c.items.find((i) => i.kind === "user" && /task-notification/.test(i.text));
     assert.equal(wake.source, "extension", "not the user's message");
+    assert.equal(wake.from, "a background task", "a report card, without Edit and resend");
+    assert.equal(c.items.find((i) => i.kind === "user" && i.text === "start watching").from, undefined, "the person's own message has no sender");
     assert.equal(c.items.find((i) => i.text === "The build finished.").autonomous, true);
   } finally {
     await h.stop();

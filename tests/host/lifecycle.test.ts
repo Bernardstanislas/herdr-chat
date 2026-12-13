@@ -89,6 +89,7 @@ test("an autonomous run an extension's user message started: labelled as such", 
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant"), 5000, "the run nobody prompted");
     assert.deepEqual(c.items.map((i) => [i.kind, i.text]), [["notice", "Started by an extension message."], ["user", "Check the deploy"], ["assistant", "The deploy is green."]]);
     assert.equal(c.items[1].source, "extension");
+    assert.equal(c.items[1].from, "an extension", "a report card, not the person's message");
     h.artifact("autonomous-user-message");
   } finally {
     await h.stop();

@@ -144,7 +144,9 @@ export type NormalizedEvent = Common &
      * A user message the agent accepted. `clientId` is the host's message id
      * (`prompt`'s `id`) when it is the echo of one the host sent: the core
      * confirms that message's item. Without `clientId` or `source` it is from
-     * elsewhere (the agent's own, an extension, another client). `skills`: the
+     * elsewhere: `from` names its sender when the adapter knows it ("an extension",
+     * "a background task": a card, not the person's), else the person typed it
+     * somewhere else (the agent's TUI, another client). `skills`: the
      * skills it invokes, in order, when the adapter knows them; `text` is then
      * only what the person wrote after them. Without them the core checks
      * `text` itself.

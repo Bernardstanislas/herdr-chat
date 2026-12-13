@@ -3,6 +3,7 @@
 import type { Readable, Writable } from "node:stream";
 import type { WireItem } from "./timeline.ts";
 import { typedText } from "./skill.ts";
+import { parseHcEnvelope } from "./sender.ts";
 
 export type TermState = "working" | "blocked" | "done" | "error" | "idle";
 
@@ -14,14 +15,6 @@ export function osc0(title: string): string {
 export function osc7501(state: TermState, app: string, msg?: string): string {
   const m = msg ? `:msg=${Buffer.from(msg.split("\n")[0]!.slice(0, 200), "utf8").toString("base64")}` : "";
   return `\u001b]7501;state=${state}:app=${app}${m}\u001b\\`;
-}
-
-/** `<hc from="t7 review" reach="…">body</hc>` → {text: body, from}. */
-export function parseHcEnvelope(text: string): { text: string; from?: string } {
-  const m = /^\s*<hc\b([^>]*)>([\s\S]*?)<\/hc>\s*$/.exec(text);
-  if (!m) return { text };
-  const from = /\bfrom="([^"]*)"/.exec(m[1]!)?.[1];
-  return { text: m[2]!.trim(), ...(from ? { from } : {}) };
 }
 
 /**

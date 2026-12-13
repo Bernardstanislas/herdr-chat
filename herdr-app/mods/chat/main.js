@@ -50,7 +50,7 @@ import { Updater, quiet } from "./update.js";
 import { CodeView, OutputView, owners } from "./codeview.js";
 import { Viewer, readSvgSize } from "./viewer.js";
 import { TermBar } from "./termbar.js";
-import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText, unwrapHc } from "./util.js";
+import { DEFAULT_PROVIDER, MOD, PROVIDERS, PROVIDER_NAMES, alpha, baseName, hexId, homeRel, icon, message, monoFont, plural, relTime, spansText, skillsOf, uiScale, spinner, tildePath, typedText } from "./util.js";
 
 const COL_MAX = 800;
 const TIMELINE_MIN = 120; // px of chat a tall dialog card leaves on screen (its list scrolls instead)
@@ -267,7 +267,7 @@ export default class HerdrChat extends View {
     if (s.title) return s.title;
     const first = this.store.items.find((it) => it.kind === "user" && (it.text?.trim() || skillsOf(it).length));
     if (first) {
-      const line = (first.text.trim() ? first.text : typedText(first)).replace(/<hc [^>]*>|<\/hc>/g, "").trim().split("\n")[0].replace(/\s+/g, " ");
+      const line = (first.text.trim() ? first.text : typedText(first)).trim().split("\n")[0].replace(/\s+/g, " ");
       return line.length > 48 ? line.slice(0, 47).trimEnd() + "…" : line;
     }
     return "New chat";
@@ -1616,10 +1616,11 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // Edit and resend: the message's text back in the composer.
+  // Edit and resend: the message's text back in the composer. The person's own messages
+  // only: a report card (`from`) is another agent's.
   editResend(it, cx) {
-    const env = /^\s*<hc from="[^"]*"[^>]*>([\s\S]*?)<\/hc>\s*$/.exec(it.text ?? "");
-    this.composer.set(env ? env[1] : typedText(it));
+    if (it.kind !== "user" || it.from) return;
+    this.composer.set(typedText(it));
     this.composer.focus();
     this.debug.mark();
     cx.notify();
@@ -2183,7 +2184,8 @@ export default class HerdrChat extends View {
       windowActive: Boolean(appWindow()?.active), tabStatus: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.status ?? null, fallback: this.fallback, redirects: this.redirects ?? 0, redirectsFromRender: this.redirectsFromRender ?? 0, seenSent: this.seenSent ?? null,
       hostTab: host?.labels?.["herdr.tab"] ?? null, tabPanes: panes().filter((p) => p.tab === me?.tab).map((p) => ({ pane: p.pane, terminal: p.terminal, mod: p.mod ?? null })),
       shortcuts: this.keysReady ? shortcuts() : null, keyErrors: keyErrors, lastShortcut: this.lastShortcut ?? null, lastNewChat: this.lastNewChat ?? null,
-      reports: this.store.items.filter((it) => it.kind === "user" && isReport(it)).map((it) => it.id),
+      reports: this.store.items.filter((it) => it.kind === "user" && it.from).map((it) => it.id),
+      hover: this.hover, hoverActions: this.hover && this.hoverActions?.id === this.hover ? this.hoverActions.list : null,
       place: this.place, zoomed: me?.zoomed ?? null, zoomedPane: panes().find((p) => p.tab === me?.tab && p.zoomed)?.pane ?? null, paneTitle: me?.title ?? null, name: this.displayName(),
       tabName: spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me?.tab)?.name ?? null, host: host ? { address: host.address, status: host.status } : null,
       hostPane: this.hostPane()?.pane ?? null, focusedPane: focused()?.pane ?? null,
@@ -2304,6 +2306,7 @@ export default class HerdrChat extends View {
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
+      traceActions: (id, list) => { this.hoverActions = { id, list }; },
       openFile: (p, line, cx) => this.openFile(p, line, cx), openLink: (url, cx) => this.openLink(url, cx), editResend: (it, cx) => this.editResend(it, cx),
       setHover: (id, on, cx) => this.setHover(id, on, cx), svgHover: this.svgHover ?? null,
       setSvgHover: (key, on, cx) => this.setSvgHover(key, on, cx), groupOpen: (id) => this.groups.get(id),
@@ -2467,12 +2470,6 @@ function pickerDump(pk) {
 function oneLine(text) {
   const t = (text ?? "").replace(/\s+/g, " ").trim();
   return t.length > 140 ? t.slice(0, 139).trimEnd() + "…" : t;
-}
-
-// A message another agent sent (cards.js draws it as a report card): an
-// `hc send` report (source external, or queued as a steer first) with its sender.
-function isReport(it) {
-  return Boolean(it.from ?? unwrapHc(it.text).from);
 }
 
 // An argv with its program replaced (settings `<agent>.tui`), keeping an

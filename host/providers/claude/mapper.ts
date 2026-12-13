@@ -425,9 +425,10 @@ export class ClaudeMapper {
       if (/^\s*<(local-command-stdout|local-command-stderr|command-name|local-command-caveat)>/.test(text)) return [];
       // Not one we sent (the CLI replays our uuid): the agent's own.
       const images = imagesOf(c);
-      const echo: NormalizedEvent = { type: "user_message", text, images: images.length, ...(images.length ? { imageBlocks: images } : {}) };
-      // A background task (Bash run_in_background, Monitor) woke the agent.
-      return /^\s*<task-notification>/.test(text) ? [{ type: "run_cause", text: "Started by a background task." }, echo] : [echo];
+      // A background task (Bash run_in_background, Monitor) woke the agent: its report, not the person's message.
+      const task = /^\s*<task-notification>/.test(text);
+      const echo: NormalizedEvent = { type: "user_message", text, images: images.length, ...(images.length ? { imageBlocks: images } : {}), ...(task ? { from: "a background task" } : {}) };
+      return task ? [{ type: "run_cause", text: "Started by a background task." }, echo] : [echo];
     }
     if (!Array.isArray(c)) return [];
     const meta: Rec[] = Array.isArray(rec.tool_result_meta) ? rec.tool_result_meta : [];

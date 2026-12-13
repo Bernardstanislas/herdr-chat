@@ -6,7 +6,7 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { MOD, alpha, count, icon, money, providerIcon, resetTime, spans, spansText, unwrapHc } from "./util.js";
+import { MOD, alpha, count, icon, money, providerIcon, resetTime, spans, spansText } from "./util.js";
 import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
 
@@ -237,14 +237,10 @@ export function widgetTray(v, list, t) {
 }
 
 // Queued steers and follow-ups: [label, text]. A subagent's report (an
-// `hc send`, queue.steeringFrom / followUpFrom in protocol v3.1, else the
-// text's `<hc from=…>` envelope) says so: "Report from t7 review".
+// `hc send`, queue.steeringFrom / followUpFrom, set by the host) says so:
+// "Report from t7 review".
 export function queueLabels(s) {
-  const label = (k, x, from) => {
-    const env = unwrapHc(x);
-    const who = from ?? env.from;
-    return who ? [`Report from ${who}`, (env.from ? env.text : x).trim()] : [k, x];
-  };
+  const label = (k, x, from) => (from ? [`Report from ${from}`, x.trim()] : [k, x]);
   return [...s.queue.steering.map((x, i) => label("Steer", x, s.queue.steeringFrom?.[i])),
     ...s.queue.followUp.map((x, i) => label("Follow-up", x, s.queue.followUpFrom?.[i]))];
 }
@@ -263,9 +259,8 @@ export function queueChips(v, s, t) {
       const can = Boolean(id && removable?.[i]);
       // ⇄ to the steering lane only for an agent that takes steers.
       const movable = can && (kind === "steer" || s.capabilities?.steer !== false);
-      const env = unwrapHc(x);
-      const who = from?.[i] ?? env.from;
-      const text = (env.from ? env.text : x).trim();
+      const who = from?.[i] ?? null;
+      const text = x.trim();
       const btn = (name, tip, what) => div().id(`queued-${name}-${kind}-${i}`).flex_none().p(3).rounded(5).cursor_pointer().text_color(t.dim)
         .hover((st) => st.text_color(t.foreground).bg(t.hover)).tooltip(tip)
         .on_click((_e, cx) => { cx.stop_propagation(); v.control(`queue:${what}:${id}`, cx); })

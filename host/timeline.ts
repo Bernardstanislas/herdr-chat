@@ -6,6 +6,7 @@ import type { Span } from "./ansi.ts";
 import { presentTool, applyResult, prettyArgs, NO_TOOLS, type ToolMap } from "./tools.ts";
 import type { NormalizedEvent, EventOf, ImageBlock, AssistantBlock, SkillRef } from "./providers/types.ts";
 import { imageSize, type ImageFile, type ImageSize } from "./imagesize.ts";
+import { senderOf } from "./sender.ts";
 
 export type { ImageBlock, SkillRef };
 
@@ -32,7 +33,10 @@ export type ToolDetail =
 
 /** Every item may carry `parent`: the id of the tool item (a subagent) whose run produced it. */
 type Nested = { parent?: string };
-/** `skills`: the skills the message invokes, in order, drawn as pills; `text` is then what the person wrote after them. */
+/**
+ * `skills`: the skills the message invokes, in order, drawn as pills; `text` is then what the person wrote after them.
+ * `from`: who sent it, when not the person (sender.ts): an `hc send` sender, or "an extension".
+ */
 export type UserItem = Nested & {
   id: string; kind: "user"; ts: number; text: string; images: number; imageFiles?: ImageFile[];
   source: UserSource; from?: string; skills?: SkillRef[];
@@ -195,8 +199,9 @@ export class Timeline {
     return this.byId.get(id);
   }
 
-  addUser(text: string, images: number, source: UserSource, from?: string, ts = Date.now(), blocks: ImageBlock[] = [], skills?: SkillRef[]): UserItem {
+  addUser(raw: string, images: number, source: UserSource, sender?: string, ts = Date.now(), blocks: ImageBlock[] = [], skills?: SkillRef[]): UserItem {
     this.carry = {};
+    const { text, from } = senderOf(raw, source, sender);
     const item = this.add<UserItem>({ id: newId("u"), kind: "user", ts, text: bounded(text), images: Math.max(images, blocks.length), source, ...(from ? { from } : {}), ...(skills?.length ? { skills } : {}) });
     if (!item.parent) {
       this.turnStart = { userId: item.id, plan: this.plan, marker: this.turnMarker };
@@ -208,7 +213,8 @@ export class Timeline {
   }
 
   /** A sent message's echo: the agent's text (an expanded template), the skills it ran, its images and time. */
-  confirmUser(item: UserItem, text: string, blocks: ImageBlock[], ts?: number, skills?: SkillRef[]): void {
+  confirmUser(item: UserItem, raw: string, blocks: ImageBlock[], ts?: number, skills?: SkillRef[]): void {
+    const { text } = senderOf(raw, item.source, item.from);
     if (skills?.length) {
       item.skills = skills;
       item.text = bounded(text);

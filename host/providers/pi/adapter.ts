@@ -10,6 +10,7 @@ import { contentText, echoText, countImages, imageBlocks, resultText, resultImag
 import { describeSession, sessionDirs, readSettings } from "./sessions.ts";
 import { jsonlFiles } from "../../jsonl.ts";
 import { newId } from "../../timeline.ts";
+import { EXTENSION_SENDER } from "../../sender.ts";
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AssistantBlock, AskAnswer, ImageBlock,
   ModelInfo, AgentCommand, AgentModel, SessionSource, UsageInfo, Prompt, Disposition, SkillLead, StopReason, Usage, EventOf, ForkPoint,
@@ -297,8 +298,9 @@ export class PiAdapter implements ProviderAdapter {
       case "message_start": {
         const m: Rec = ev.message ?? {};
         if (m.role === "user") {
+          // Not one the chat sent: in RPC mode only an extension's sendUserMessage sends one.
           const clientId = this.takeEchoed();
-          this.emit({ type: "user_message", ...userText(echoText(m.content)), images: countImages(m.content), imageBlocks: imageBlocks(m.content), ...(clientId ? { clientId } : {}) });
+          this.emit({ type: "user_message", ...userText(echoText(m.content)), images: countImages(m.content), imageBlocks: imageBlocks(m.content), ...(clientId ? { clientId } : { from: EXTENSION_SENDER }) });
         } else if (m.role === "custom" && m.display !== false) {
           this.emit({ type: "custom", customType: String(m.customType ?? "custom"), text: contentText(m.content) });
           this.emit({ type: "run_cause", text: `Started by ${m.customType ?? "an extension"}.` });
@@ -503,7 +505,8 @@ export class PiAdapter implements ProviderAdapter {
     } else if (type === "message_end" && /^\{"type":"message_end","message":\{"role":"assistant"/.test(o.head)) {
       this.emit({ type: "assistant_end", content: [] });
     } else if (type === "message_start" && /"role":"user"/.test(o.head.slice(0, 64))) {
-      this.emit({ type: "user_message", text: `[message too large to show: ${mb} MiB]`, images: 0, source: "extension" });
+      // Whose it was is in the part dropped: no sender.
+      this.emit({ type: "user_message", text: `[message too large to show: ${mb} MiB]`, images: 0, source: "external" });
     }
     this.emit({ type: "notice", level: "warning", source: "host", text: `Pi sent an update too large to show (${mb} MiB), so part of this turn is missing here.`, once: "run" });
     if (this.host?.running) this.probe(3000);
