@@ -495,34 +495,102 @@ test("claude: a Code Mode session is listed by its messages, and switching to it
   }
 });
 
-test("claude: a transcript over 32 MiB is read whole: the picker row, the resumed timeline and the fork points reach its last turn", async () => {
+/**
+ * A long session as Claude Code 2.1.33x writes it (made up, in its key order: a user record's
+ * `type` after its links, an assistant's and an attachment's after their `message` and
+ * `attachment`): over 32 MiB, most of it records no reader needs (prompt snapshots, api
+ * request blobs, file-history snapshots; lines longer than the reader's 1 MiB chunk); a
+ * compaction; a subagent's file; a sidechain record; attachments on the chain, one its last
+ * record; a prompt whose head the reader can't place (parsed, to be safe); a late title.
+ */
+function longTranscript(id: string, cwd: string, dir: string): string {
+  const lines: string[] = [];
+  const put = (r: object) => lines.push(JSON.stringify(r));
+  let parent: string | null = null;
+  let n = 0;
+  const tail = () => ({ uuid: `r${++n}`, timestamp: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(), userType: "external", entrypoint: "cli", cwd, sessionId: id, version: "2.1.332" });
+  const chained = (head: object, rest: object = {}) => {
+    const r = { parentUuid: parent, isSidechain: false, ...head, ...tail(), ...rest };
+    put(r);
+    parent = r.uuid;
+    return r.uuid;
+  };
+  const user = (content: unknown, rest: object = {}) => chained({ promptId: `p${n}`, type: "user", message: { role: "user", content } }, rest);
+  const assistant = (mid: string, content: object[], stop_reason: string | null) => chained({ message: { model: "claude-opus-5-5", id: mid, type: "message", role: "assistant", content, stop_reason }, requestId: `req_${n}`, type: "assistant" });
+  const attachment = (a: object) => chained({ attachment: a, type: "attachment" });
+  const big = (k: number) => "x".repeat(k);
+  const filler = (mib: number) => {
+    for (let i = 0; i < mib; i++) {
+      attachment({ type: "prompt_snapshot", systemPrompt: [big(1024 * 1024)] });
+      put({ type: "api-request-blob", sessionId: id, hash: `h${n}`, message: { role: "user", content: [{ type: "text", text: big(256 * 1024) }] } });
+      put({ type: "file-history-snapshot", messageId: `m${n}`, snapshot: { trackedFileBackups: { "a.md": { content: big(i % 4 ? 1024 : 3 * 1024 * 1024) } } }, isSnapshotUpdate: false });
+    }
+  };
+  const turn = (prompt: string, answer: string) => {
+    put({ type: "queue-operation", operation: "enqueue", timestamp: tail().timestamp, sessionId: id, content: prompt });
+    user(prompt, { permissionMode: "default" });
+    attachment({ type: "skill_listing", content: big(4000) });
+    assistant(`msg_${n}`, [{ type: "text", text: answer }], "end_turn");
+  };
+
+  turn("Plan the rollout", "Planned.");
+  // A tool call, and an Agent whose steps are in its own file.
+  user("Survey the code");
+  assistant(`msg_${n}`, [{ type: "tool_use", id: "toolu_read", name: "Read", input: { file_path: "a.md" } }], "tool_use");
+  user([{ tool_use_id: "toolu_read", type: "tool_result", content: big(2 * 1024 * 1024) }], { toolUseResult: { type: "text" } });
+  assistant(`msg_${n}`, [{ type: "tool_use", id: "toolu_agent", name: "Agent", input: { description: "Find the tests", prompt: "Find them" } }], "tool_use");
+  user([{ tool_use_id: "toolu_agent", type: "tool_result", content: "Two test files." }], { toolUseResult: { agentId: "a1b2", status: "completed" } });
+  assistant(`msg_${n}`, [{ type: "text", text: "Surveyed." }], "end_turn");
+  put({ parentUuid: null, isSidechain: true, promptId: "side", type: "user", message: { role: "user", content: "a sidechain prompt" }, ...tail() });
+  filler(14);
+  // An autocompact: the boundary goes on from the last record through logicalParentUuid.
+  const before = parent;
+  parent = null;
+  chained({ type: "system", subtype: "compact_boundary", content: "Conversation compacted", compactMetadata: { trigger: "auto", preTokens: 150_000 } }, { logicalParentUuid: before });
+  user("This session is being continued from a previous conversation.", { isCompactSummary: true });
+  turn("Start phase two", "Phase two started.");
+  filler(14);
+  // An object before its type: its head doesn't say what it is, so it's parsed, and counts.
+  const odd = { parentUuid: parent, isSidechain: false, origin: { kind: "human" }, type: "user", message: { role: "user", content: "Check the dashboards" }, ...tail() };
+  put(odd);
+  parent = odd.uuid;
+  assistant(`msg_${n}`, [{ type: "text", text: "Dashboards are green." }], "end_turn");
+  filler(4);
+  turn("Write the release notes", "Release notes written.");
+  attachment({ type: "total_tokens_reminder", content: "used 40%" }); // the chain's last record
+  put({ type: "last-prompt", lastPrompt: "Write the release notes", leafUuid: parent, sessionId: id });
+  put({ type: "custom-title", customTitle: "Coordinator", sessionId: id });
+
+  const sub = join(dir, id, "subagents");
+  mkdirSync(sub, { recursive: true });
+  const side = { isSidechain: true, agentId: "a1b2", sessionId: id, cwd };
+  writeFileSync(join(sub, "agent-a1b2.jsonl"), [
+    { parentUuid: null, ...side, type: "user", message: { role: "user", content: "Find them" }, uuid: "s1" },
+    { parentUuid: "s1", ...side, message: { id: "sm1", role: "assistant", content: [{ type: "tool_use", id: "toolu_grep", name: "Grep", input: { pattern: "test" } }] }, type: "assistant", uuid: "s2" },
+    // A tool result in a key order the head check doesn't know: still read as one.
+    { parentUuid: "s2", ...side, type: "user", message: { content: [{ tool_use_id: "toolu_grep", type: "tool_result", content: "a.test.ts\nb.test.ts" }], role: "user" }, uuid: "s3" },
+    { parentUuid: "s3", ...side, message: { id: "sm2", role: "assistant", content: [{ type: "text", text: "Two test files." }] }, type: "assistant", uuid: "s4" },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n");
+  return lines.join("\n") + "\n";
+}
+
+test("claude: a transcript over 32 MiB, as the CLI writes it, is read whole: the picker row, the resumed timeline, fork points, a fork, Code Mode", async () => {
   const h = await startClaude({ name: "claude-big-transcript", speed: 4, scenario: { default: [{ text: "ok: {prompt}" }] } });
   try {
     const c = h.client;
     await c.waitFor(idle, 10_000);
     await c.req("send", { text: "hello" });
     await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "ok: hello"), 5000);
-    // A long session as the CLI leaves it: early turns, then tens of MiB of records off the
-    // conversation chain (file-history snapshots), then the newest turns and a late /rename.
+    const dir = dirname(c.state.sessionFile);
     const id = "b16b16b1-0000-4000-8000-000000000110";
-    const file = join(dirname(c.state.sessionFile), `${id}.jsonl`);
-    const lines: string[] = [];
-    let parent: string | null = null;
-    const turn = (k: number, prompt: string) => {
-      const base = { sessionId: id, cwd: h.cwd, isSidechain: false, timestamp: new Date(Date.UTC(2026, 0, 1, 0, k)).toISOString() };
-      lines.push(JSON.stringify({ ...base, type: "user", uuid: `u${k}`, parentUuid: parent, message: { role: "user", content: prompt } }));
-      lines.push(JSON.stringify({ ...base, type: "assistant", uuid: `a${k}`, parentUuid: `u${k}`, message: { id: `msg_${k}`, role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: `Answer ${k}.` }], stop_reason: "end_turn" } }));
-      parent = `a${k}`;
-    };
-    turn(1, "Plan the rollout");
-    turn(2, "Start phase one");
-    const blob = "x".repeat(3 * 1024 * 1024); // lines longer than the reader's chunk
-    for (let i = 0; i < 11; i++) lines.push(JSON.stringify({ type: "file-history-snapshot", messageId: `s${i}`, snapshot: { trackedFileBackups: { [`f${i}.md`]: { content: blob } } }, isSnapshotUpdate: false }));
-    turn(3, "Start phase two");
-    turn(4, "Write the release notes");
-    lines.push(JSON.stringify({ type: "custom-title", customTitle: "Coordinator", sessionId: id }));
-    writeFileSync(file, lines.join("\n") + "\n");
+    const file = join(dir, `${id}.jsonl`);
+    const text = longTranscript(id, h.cwd, dir);
+    writeFileSync(file, text);
     assert.ok(statSync(file).size > 32 * 1024 * 1024, "the transcript is over 32 MiB");
+    // The same session, but in Code Mode: its `repl-mode` record comes late.
+    const codeId = "c0de0000-0000-4000-8000-000000000110";
+    const codeFile = join(dir, `${codeId}.jsonl`);
+    writeFileSync(codeFile, text + JSON.stringify({ type: "repl-mode", replMode: true, sessionId: codeId }) + "\n");
 
     let listed: any;
     for (let i = 0; i < 100 && !listed; i++) {
@@ -531,14 +599,30 @@ test("claude: a transcript over 32 MiB is read whole: the picker row, the resume
       else await new Promise((r) => setTimeout(r, 100));
     }
     const row = listed.find((s: any) => s.path === file);
-    assert.deepEqual([row?.name, row?.firstMessage, row?.messageCount], ["Coordinator", "Plan the rollout", 8], "the picker row: the late title, the first prompt, all 8 messages");
+    // 5 prompts (not the sidechain's, the compaction's summary or tool results) and 7 of the model's messages.
+    assert.deepEqual([row?.name, row?.firstMessage, row?.messageCount, row?.cwd], ["Coordinator", "Plan the rollout", 12, h.cwd], "the picker row: the late title, the first prompt, every message");
+
+    await assert.rejects(c.req("switch_session", { path: codeFile }), /Code Mode/, "a late repl-mode record still marks it Code Mode");
 
     await c.req("switch_session", { path: file });
     await c.waitFor((x) => idle(x) && x.state.sessionFile === file && x.items.some((i) => i.kind === "user"), 20_000, "resumed");
-    assert.deepEqual(c.items.filter((i) => i.kind === "user").map((i) => i.text), ["Plan the rollout", "Start phase one", "Start phase two", "Write the release notes"]);
-    assert.equal(c.items.filter((i) => i.kind === "assistant").at(-1)?.text, "Answer 4.");
+    const users = () => c.items.filter((i) => i.kind === "user").map((i) => i.text);
+    assert.deepEqual(users(), ["Plan the rollout", "Survey the code", "Start phase two", "Check the dashboards", "Write the release notes"]);
+    assert.deepEqual(c.items.filter((i) => i.kind === "assistant" && !i.parent).map((i) => i.text), ["Planned.", "Surveyed.", "Phase two started.", "Dashboards are green.", "Release notes written."]);
+    assert.ok(c.items.some((i) => i.kind === "notice" && /Compacted the conversation \(150k tokens before\)/.test(i.text)), "the compaction");
+    const agent = c.items.find((i) => i.kind === "tool" && i.name === "Agent");
+    const steps = c.items.filter((i) => i.parent === agent?.id);
+    assert.deepEqual(steps.map((i) => [i.name, i.status, i.output]), [["Grep", "done", "a.test.ts\nb.test.ts"]], "the subagent's step and its result, from its file, under its card");
+    assert.ok(c.items.some((i) => i.kind === "tool" && i.name === "Read" && !i.parent), "the tool call");
+
     const { points } = await c.req("fork_points", {});
-    assert.equal(points[0]?.text, "Write the release notes", "the newest prompt is a fork point");
+    assert.deepEqual(points.map((p: any) => p.text), ["Write the release notes", "Check the dashboards", "Start phase two", "Survey the code", "Plan the rollout"]);
+    await c.req("fork", { point: points[1].id });
+    const start = h.inputs().filter((x) => x.type === "_start").at(-1);
+    const at = start.argv[start.argv.indexOf("--resume-session-at") + 1];
+    assert.equal(text.split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((r) => r.uuid === at)?.message?.content?.[0]?.text, "Phase two started.", "the fork resumes at the answer before that prompt");
+    await c.waitFor((x) => idle(x) && x.state.sessionFile !== file && x.items.some((i) => i.kind === "user"), 20_000, "forked");
+    assert.deepEqual(users(), ["Plan the rollout", "Survey the code", "Start phase two"], "the fork's history: up to that answer");
   } finally {
     await h.stop();
   }

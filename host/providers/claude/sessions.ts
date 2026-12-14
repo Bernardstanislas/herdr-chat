@@ -6,10 +6,9 @@ import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import type { SessionInfo, SessionScope } from "../types.ts";
-import { eachLine, jsonlFiles, subdirs } from "../../jsonl.ts";
+import { jsonlFiles, subdirs } from "../../jsonl.ts";
+import { eachRecord, findRecord, type Rec } from "./transcript.ts";
 import { typedSkills } from "./skills.ts";
-
-type Rec = Record<string, any>;
 
 export function configDir(): string {
   return process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
@@ -36,26 +35,6 @@ export function sessionIdOf(path: string): string {
 }
 
 /**
- * The records of a whole transcript, read line by line; unparsable lines are skipped.
- * A long session's transcript can pass 100 MB, with the newest records last.
- */
-export function readTranscript(path: string): Rec[] {
-  const out: Rec[] = [];
-  try {
-    eachLine(path, () => true, (line) => {
-      if (!line.trim()) return;
-      try {
-        const r = JSON.parse(line);
-        if (r && typeof r === "object") out.push(r);
-      } catch {}
-    });
-  } catch {
-    return [];
-  }
-  return out;
-}
-
-/**
  * Whether the session was started in Claude Code's Code Mode (experimental),
  * whose `repl-mode` records say so. Claude Code resumes such a session only in
  * its terminal (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --resume <id>`):
@@ -63,8 +42,9 @@ export function readTranscript(path: string): Rec[] {
  * so it can't be resumed here" (2.1.329), so a chat can't take it over.
  */
 export function codeModeSession(path: string): boolean {
-  return readTranscript(path).some((r) => r.type === "repl-mode" && r.replMode === true);
+  return findRecord(path, REPL_MODE, (r) => r.replMode === true) !== null;
 }
+const REPL_MODE = new Set(["repl-mode"]);
 
 /** A user record that a person typed (not a tool result, a CLI marker or a meta record). */
 export function promptText(r: Rec): string | null {
@@ -98,10 +78,12 @@ export function describeSession(path: string): SessionInfo | null {
   let count = 0;
   let cwd: string | null = null;
   const ids = new Set<string>();
-  for (const r of readTranscript(path)) {
+  // The title, the messages, and the folder from the first record that has one.
+  const kinds = (k: string) => k === "custom-title" || k === "user" || k === "assistant" || !cwd;
+  eachRecord(path, kinds, (r) => {
     if (r.type === "custom-title" && typeof r.customTitle === "string") name = r.customTitle || null;
     if (!cwd && typeof r.cwd === "string" && r.cwd) cwd = r.cwd;
-    if (r.isSidechain) continue;
+    if (r.isSidechain) return;
     const p = promptText(r);
     if (p !== null) {
       count++;
@@ -111,7 +93,7 @@ export function describeSession(path: string): SessionInfo | null {
       ids.add(r.message.id);
       count++;
     }
-  }
+  });
   return { path, name, firstMessage: first, modified: st.mtimeMs, messageCount: count, cwd };
 }
 

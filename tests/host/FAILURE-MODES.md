@@ -177,7 +177,9 @@ releases a mod's `net` socket once its build reloads or its view closes.
 | Steps follow result order, not the CLI's task-id order (a TaskCreated hook holds one result back) | the same test: task 3's result lands before task 2's |
 | A fork mixes the original's tasks with its own: Claude Code keys the list by session id, so the fork's starts empty and gives out id 1 again | the same test: the fork's first task replaces the plan, live and after a reload of the fork (its transcript holds the original's tasks) |
 | A subagent's TaskList: live it has only text, which the plan doesn't read; on resume its transcript resets the plan | not covered (the two differ only when the plan had drifted from the CLI's list) |
-| A transcript over 32 MiB: only its first 32 MiB is read, so the resumed timeline, the plan, the fork points and the picker row (count, a late title) stop before the newest turns | `claude-session.test.ts` "a transcript over 32 MiB is read whole": `readTranscript` reads it all, line by line (`jsonl.ts` `eachLine`; lines longer than its chunk) |
+| A transcript over 32 MiB: only its first 32 MiB is read, so the resumed timeline, the plan, the fork points and the picker row (count, a late title) stop before the newest turns | `claude-session.test.ts` "a transcript over 32 MiB, as the CLI writes it": it is read whole, line by line (`transcript.ts` on `jsonl.ts` `eachLine`; lines longer than its chunk) |
+| A 100 MB transcript is slow and takes hundreds of MB to resume or list: every line decoded and parsed, the file read 2-3 times per resume | only the lines a reader needs are parsed, from each line's first bytes (`transcript.ts`); the yes/no checks stop at their first match. Timing: `tests/bench/claude-transcript.ts` (not in the suite) |
+| A line whose head the reader can't place (keys in another order, an object before its `type`) is skipped, so its prompt, tool result or message goes missing | the same test: a prompt with an object before its type, a subagent's tool result with its keys reordered |
 
 ## Terminal
 

@@ -5,11 +5,10 @@
 // before a compaction stays visible (with a compaction notice), as live.
 import { existsSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
-import { readTranscript, promptText } from "./sessions.ts";
+import { promptText } from "./sessions.ts";
+import { chainRecords, findRecord, readRecords, type Rec } from "./transcript.ts";
 import { imagesOf, textOf, toolEnded, usageOf } from "./mapper.ts";
 import type { NormalizedEvent, AssistantBlock, StopReason } from "../types.ts";
-
-type Rec = Record<string, any>;
 
 const STOP: Record<string, StopReason> = { end_turn: "stop", stop_sequence: "stop", tool_use: "toolUse", max_tokens: "length", refusal: "error" };
 
@@ -87,6 +86,9 @@ function emitAssistant(group: Rec[], ctx: Ctx, parent?: string): void {
   for (const b of blocks) if (b.type === "tool_use") ctx.out.push({ type: "tool_call", callId: String(b.id), name: String(b.name ?? "tool"), args: b.input, ...(ts ? { ts } : {}) });
 }
 
+/** A subagent's steps: its messages and its tools' results. */
+const SUBAGENT = new Set(["assistant", "tool-result"]);
+
 function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
   let group: Rec[] = [];
   const flush = () => {
@@ -133,7 +135,7 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
         if ((name === "Agent" || name === "Task") && typeof agentId === "string") {
           const file = join(ctx.sessionDir, "subagents", `agent-${agentId}.jsonl`);
           if (existsSync(file)) {
-            const sub = readTranscript(file).filter((x) => x.type === "assistant" || (x.type === "user" && Array.isArray(x.message?.content) && x.message.content.some((b: Rec) => b?.type === "tool_result")));
+            const sub = readRecords(file, SUBAGENT);
             // The subagent's final report is the Agent card's output; live it isn't sent as a message.
             while (sub.length && sub.at(-1)!.type === "assistant" && !sub.at(-1)!.message?.content?.some((b: Rec) => b?.type === "tool_use")) sub.pop();
             const at = ctx.out.length - 1;
@@ -156,14 +158,18 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
   flush();
 }
 
+const TIMELINE = new Set(["user", "tool-result", "assistant", "system"]);
+
 /** `upTo`: the record the branch ends at (a fork's `--resume-session-at`), else the last one. */
 export function historyEvents(path: string, upTo?: string): NormalizedEvent[] {
-  const records = readTranscript(path);
+  const records = chainRecords(path, TIMELINE);
   if (!records.length) return [];
   const ctx: Ctx = { names: new Map(), out: [], sessionDir: join(dirname(path), basename(path).replace(/\.jsonl$/, "")) };
   emitRecords(activeBranch(records, upTo), ctx);
   return ctx.out;
 }
+
+const PROMPTS = new Set(["user"]);
 
 /**
  * The person's prompts on the active branch, oldest first, each with `at`:
@@ -173,7 +179,7 @@ export function historyEvents(path: string, upTo?: string): NormalizedEvent[] {
 export function forkPoints(path: string): { id: string; text: string; at: string | null }[] {
   const out: { id: string; text: string; at: string | null }[] = [];
   let at: string | null = null;
-  for (const r of activeBranch(readTranscript(path))) {
+  for (const r of activeBranch(chainRecords(path, PROMPTS))) {
     if (r.type === "assistant") at = r.uuid;
     const text = promptText(r);
     if (text !== null && r.type === "user") out.push({ id: r.uuid, text, at });
@@ -181,8 +187,9 @@ export function forkPoints(path: string): { id: string; text: string; at: string
   return out;
 }
 
-/** Whether a transcript has anything to show. */
+const MESSAGES = new Set(["user", "assistant"]);
+
+/** Whether a transcript has anything to show: it stops at its first message. */
 export function hasMessages(path: string): boolean {
-  if (!existsSync(path)) return false;
-  return readTranscript(path).some((r) => !r.isSidechain && (r.type === "assistant" || promptText(r) !== null));
+  return findRecord(path, MESSAGES, (r) => !r.isSidechain && (r.type === "assistant" || promptText(r) !== null)) !== null;
 }
