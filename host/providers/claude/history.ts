@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { basename, join, dirname } from "node:path";
 import { promptText } from "./sessions.ts";
-import { chainRecords, findRecord, readRecords, type Rec } from "./transcript.ts";
+import { chainRecords, findRecord, kindOf, readRecords, type Rec } from "./transcript.ts";
 import { imagesOf, textOf, toolEnded, usageOf } from "./mapper.ts";
 import type { NormalizedEvent, AssistantBlock, StopReason } from "../types.ts";
 
@@ -124,7 +124,7 @@ function emitRecords(records: Rec[], ctx: Ctx, parent?: string): void {
       continue;
     }
     const c = r.message?.content;
-    if (Array.isArray(c) && c.some((b: Rec) => b?.type === "tool_result")) {
+    if (kindOf(r) === "tool-result") {
       for (const b of c) {
         if (b?.type !== "tool_result") continue;
         const declined = r.permissionDecision?.decision === "reject" || r.toolDenialKind === "permission-rule";

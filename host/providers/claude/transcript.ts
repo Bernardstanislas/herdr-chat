@@ -44,7 +44,8 @@ const wants = (kinds: Kinds, kind: string): boolean => (typeof kinds === "functi
 
 /**
  * The transcript's records of these kinds, in file order, to `take`; `take` returning true
- * stops the reading there. Unparsable lines are skipped; a missing file has none.
+ * stops the reading there. Unparsable lines are skipped; a missing file has none. A read
+ * that fails (or a `take` that throws) throws: a part of the records is never given as all.
  */
 export function eachRecord(path: string, kinds: Kinds, take: (r: Rec) => boolean | void): void {
   const want = (head: string) => {
@@ -61,7 +62,9 @@ export function eachRecord(path: string, kinds: Kinds, take: (r: Rec) => boolean
       }
       if (r && typeof r === "object" && !Array.isArray(r) && wants(kinds, kindOf(r as Rec))) return take(r as Rec);
     });
-  } catch {}
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
 }
 
 /** The first record of these kinds that passes `test`, reading no further; null if none. */
@@ -89,7 +92,9 @@ const OFF_CHAIN = new Set([
  * The records the conversation's chain can be made of, in file order: those of the
  * `whole` kinds whole, any other one with a `uuid` (an attachment, a tool result for
  * fork points) as its links only (`type`, `uuid`, `parentUuid`, `logicalParentUuid`,
- * `isSidechain`): it can still be the chain's last record or a step in it.
+ * `isSidechain`): it can still be the chain's last record or a step in it. Those are
+ * still parsed (an attachment's links come after its content); only the records off
+ * the chain are skipped unparsed.
  */
 export function chainRecords(path: string, whole: ReadonlySet<string>): Rec[] {
   const out: Rec[] = [];

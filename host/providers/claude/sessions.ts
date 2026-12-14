@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import type { SessionInfo, SessionScope } from "../types.ts";
 import { jsonlFiles, subdirs } from "../../jsonl.ts";
-import { eachRecord, findRecord, type Rec } from "./transcript.ts";
+import { eachRecord, findRecord, kindOf, type Rec } from "./transcript.ts";
 import { typedSkills } from "./skills.ts";
 
 export function configDir(): string {
@@ -48,12 +48,11 @@ const REPL_MODE = new Set(["repl-mode"]);
 
 /** A user record that a person typed (not a tool result, a CLI marker or a meta record). */
 export function promptText(r: Rec): string | null {
-  if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary) return null;
+  if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary || kindOf(r) === "tool-result") return null;
   const c = r.message?.content;
   let text: string;
   if (typeof c === "string") text = c;
   else if (Array.isArray(c)) {
-    if (c.some((b: Rec) => b?.type === "tool_result")) return null;
     text = c.filter((b: Rec) => b?.type === "text").map((b: Rec) => b.text).join("\n");
     if (!text && !c.some((b: Rec) => b?.type === "image")) return null;
   } else return null;
@@ -80,7 +79,7 @@ export function describeSession(path: string): SessionInfo | null {
   const ids = new Set<string>();
   // The title, the messages, and the folder from the first record that has one.
   const kinds = (k: string) => k === "custom-title" || k === "user" || k === "assistant" || !cwd;
-  eachRecord(path, kinds, (r) => {
+  const take = (r: Rec) => {
     if (r.type === "custom-title" && typeof r.customTitle === "string") name = r.customTitle || null;
     if (!cwd && typeof r.cwd === "string" && r.cwd) cwd = r.cwd;
     if (r.isSidechain) return;
@@ -93,7 +92,12 @@ export function describeSession(path: string): SessionInfo | null {
       ids.add(r.message.id);
       count++;
     }
-  });
+  };
+  try {
+    eachRecord(path, kinds, take);
+  } catch {
+    return null; // unreadable: not listed
+  }
   return { path, name, firstMessage: first, modified: st.mtimeMs, messageCount: count, cwd };
 }
 
