@@ -879,6 +879,8 @@ Until the dialog closes, typed input (`hc send`, a paste and Enter) answers it i
 - an input or editor takes the text as it is; a question with `allowOther` takes free text; a `multiSelect` one
   takes several, with commas (`1, prod`);
 - the arrow keys (`hc keys <t> down`) move a selection, printed as `> 2. Block`, and Enter alone picks it;
-- anything else prints `! Not one of the choices: …` and waits; Esc cancels the dialog, as in the chat.
+- anything else typed prints `! Not one of the choices: …` and waits; Esc cancels the dialog, as in the chat.
+- `hc send` wraps its text in `<hc from=…>`: a sent text that is an answer answers the dialog; any other
+  sent text (a helper's report) is a message, as when no dialog is open.
 
 The answer goes through `dialog_answer`'s checks.

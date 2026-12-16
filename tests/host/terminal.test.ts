@@ -191,14 +191,19 @@ test("a dialog on the terminal: printed with numbered choices; `2` + Enter, `↓
     // y answers a confirm; Esc cancels a dialog (and stops the run), as in the chat.
     h.writeStdin("\u001b[200~again\u001b[201~\r");
     await dialog("Allow dangerous command?");
-    h.writeStdin("Allow\r");
+    // `hc send` wraps every text in its envelope: a helper's report while the dialog is open stays a message,
+    // and the parent's sent answer answers it.
+    h.writeStdin('\u001b[200~<hc from="t9 other">quick: done with x.rs</hc>\u001b[201~\r');
+    await c.waitFor((x) => (x.state.queue?.steeringFrom ?? []).includes("t9 other"), 5000, "the report is a message (steering the run)");
+    assert.equal(c.state.dialog?.title, "Allow dangerous command?", "a report doesn't answer the dialog");
+    h.writeStdin('\u001b[200~<hc from="t3 lead">Allow</hc>\u001b[201~\r');
     await dialog("Also clear the cache?");
     h.writeStdin("y\r");
     await dialog("Name for the backup?");
     await h.waitTranscript(/Cache cleared/);
     h.writeStdin("\u001b");
     await c.waitFor((x) => idle(x) && !x.state.dialog, 5000, "Esc cancelled the input");
-    assert.equal(c.items.filter((i) => i.kind === "user").length, 2);
+    assert.equal(c.items.filter((i) => i.kind === "user" && !i.from).length, 2, "answers are not messages");
   } finally {
     await h.stop();
   }

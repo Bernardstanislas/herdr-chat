@@ -161,8 +161,10 @@ export class Terminal {
     this.parser.onSubmit = (raw) => {
       const { text, from } = parseHcEnvelope(raw);
       if (!text.trim()) return;
-      if (this.ask) this.answer(text);
-      else this.onSubmit(text, from);
+      // While a dialog is open, text answers it. `hc send` wraps every text in its envelope, a parent's answer
+      // too: a sent text that isn't an answer (a helper's report) stays a message.
+      if (this.ask && this.answer(text, from === undefined)) return;
+      this.onSubmit(text, from);
     };
     this.parser.onAbort = () => this.onAbort();
     this.parser.onKey = (key) => {
@@ -182,14 +184,20 @@ export class Terminal {
     if (this.ask) this.line(askLines(this.ask));
   }
 
-  private answer(text: string | null): void {
+  /** Whether `text` was taken as the dialog's answer. A text that isn't one is refused with why when `typed`. */
+  private answer(text: string | null, typed = true): boolean {
     const r = readAnswer(this.ask!, text);
-    if ("error" in r) return this.line(`! ${r.error}`);
+    if ("error" in r) {
+      if (typed) this.line(`! ${r.error}`);
+      return typed;
+    }
     if ("next" in r) {
       this.ask = r.next;
-      return this.line(askLines(r.next));
+      this.line(askLines(r.next));
+      return true;
     }
     this.onAnswer(r.answer);
+    return true;
   }
 
   start(): void {
