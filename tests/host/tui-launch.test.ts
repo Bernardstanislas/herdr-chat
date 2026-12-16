@@ -78,12 +78,17 @@ test("codex: app-server ignores the TUI's options, so model, sandbox and approva
   ]);
 });
 
-test("agy, omp, devin: the prompt only; any option stays a TUI and says so", () => {
+test("agy, omp, devin: the prompt only; any option or subcommand stays a TUI and says so", () => {
   for (const [p, name] of [["agy", "Antigravity"], ["omp", "omp"], ["devin", "Devin"]] as const) {
     check(p, [
       [["refactor", "the parser"], { task: "refactor the parser" }],
       [[], {}],
       [["--model", "x", "go"], new RegExp(`${name}'s options aren't read for a chat yet \\(--model\\)`)],
+      [["update"], /update is a subcommand/],
+      [["fix", "the", "update", "script"], { task: "fix the update script" }],
     ]);
   }
+  check("devin", [[["auth", "login"], /auth is a subcommand/]]);
+  check("omp", [[["commit"], /commit is a subcommand/]]);
+  check("agy", [[["conversations", "list"], /conversations is a subcommand/]]);
 });

@@ -15,7 +15,7 @@ import { devinTuiSession } from "./devin/tui.ts";
 import { piTuiLaunch } from "./pi/launch.ts";
 import { claudeTuiLaunch } from "./claude/launch.ts";
 import { codexTuiLaunch } from "./codex/launch.ts";
-import { acpTuiLaunch } from "./acp/launch.ts";
+import { ACP_SUBCOMMANDS, acpTuiLaunch } from "./acp/launch.ts";
 import type { Launch } from "./launch.ts";
 import type { ProviderAdapter, AdapterOptions } from "./types.ts";
 import { processTable } from "../process.ts";
@@ -40,9 +40,9 @@ export const PROVIDERS: Record<string, Factory> = {
   pi: { command: "pi", label: "Pi", create: (o) => new PiAdapter(o), tuiSession: piTuiSession, tuiLaunch: piTuiLaunch },
   claude: { command: "claude", label: "Claude Code", create: (o) => new ClaudeAdapter(o), tuiSession: claudeTuiSession, tuiLaunch: claudeTuiLaunch },
   codex: { command: "codex", label: "Codex", create: (o) => new CodexAdapter(o), tuiSession: codexTuiSession, tuiLaunch: codexTuiLaunch },
-  agy: { command: "agy", label: "Antigravity", herdrApp: "antigravity", create: (o) => new AcpAdapter(o, AGY_PROFILE), tuiSession: agyTuiSession, tuiLaunch: acpTuiLaunch("Antigravity") },
-  omp: { command: "omp", label: "omp", create: (o) => new AcpAdapter(o, OMP_PROFILE), tuiSession: ompTuiSession, tuiLaunch: acpTuiLaunch("omp") },
-  devin: { command: "devin", label: "Devin", create: (o) => new AcpAdapter(o, DEVIN_PROFILE), tuiSession: devinTuiSession, tuiLaunch: acpTuiLaunch("Devin") },
+  agy: { command: "agy", label: "Antigravity", herdrApp: "antigravity", create: (o) => new AcpAdapter(o, AGY_PROFILE), tuiSession: agyTuiSession, tuiLaunch: acpTuiLaunch("Antigravity", ACP_SUBCOMMANDS.agy) },
+  omp: { command: "omp", label: "omp", create: (o) => new AcpAdapter(o, OMP_PROFILE), tuiSession: ompTuiSession, tuiLaunch: acpTuiLaunch("omp", ACP_SUBCOMMANDS.omp) },
+  devin: { command: "devin", label: "Devin", create: (o) => new AcpAdapter(o, DEVIN_PROFILE), tuiSession: devinTuiSession, tuiLaunch: acpTuiLaunch("Devin", ACP_SUBCOMMANDS.devin) },
 };
 
 export function tuiSession(provider: string, q: TuiQuery): TuiSession {

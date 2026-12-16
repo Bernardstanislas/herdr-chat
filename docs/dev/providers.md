@@ -141,5 +141,5 @@ A report that doesn't carry windows emits nothing, so the last report stays.
    ignores the TUI's options), or refused with a reason; its subcommands; whether `@path` words are files (an image
    one is refused). Words left over are
    the first message. An option the table lacks is refused: the launch stays a TUI and says so. An ACP agent with
-   no table reads its prompt only (`acp/launch.ts`).
+   no table reads its prompt only, and refuses its CLI's subcommands (`acp/launch.ts`).
 5. An agent that can't take a message mid-run says `capabilities.steer: false`: the host then holds every such message as a follow-up (protocol.md v3.2).
