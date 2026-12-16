@@ -249,3 +249,16 @@ test("bin/as-chat/pi with a TUI's arguments: a chat with the model, the @file an
     await h.exited;
   }
 });
+
+// A launch task the chat answers without a run (a builtin like /name): the terminal is working until it's done, then
+// idle, so the parent's `hc wait` returns.
+test("bin/as-chat/pi with a builtin as its task (/name): working, then idle once it's done", { skip: WIN && "no sh shims on Windows" }, async () => {
+  const h = launch("tui-builtin", { launcher: join(ROOT, "bin", "as-chat", "pi"), args: ["/name", "foo"] });
+  try {
+    await h.waitStatus(/^idle/, LOAD_MS, "idle after /name");
+    assert.equal(h.statuses[0], "working:pi", "working from its first status");
+  } finally {
+    h.proc.kill("SIGHUP");
+    await h.exited;
+  }
+});

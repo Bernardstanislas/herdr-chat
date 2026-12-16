@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { Chat } from "./chat.ts";
 import { Attachments } from "./attachments.ts";
 import { ChatServer } from "./server.ts";
-import { Terminal } from "./terminal.ts";
+import { Terminal, type TermState } from "./terminal.ts";
 import { writeRegistry, readRegistry, pidAlive } from "./registry.ts";
 import { claimChat } from "./claim.ts";
 import type { RegistryEntry } from "./registry.ts";
@@ -151,7 +151,12 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   // A launch task: `hc wait` right after `hc run` waits for it, so the terminal is working until its turn ends.
   const task = a.flags.get("task")?.[0] || null;
   let launching = Boolean(task);
-  chat.onTerminalState = (s, m) => term.status(launching && s === "idle" ? "working" : s, m);
+  // The chat's real state, reported as is once the launch task is in (it may end without a run: /name).
+  let real: [TermState, string | undefined] = ["idle", undefined];
+  chat.onTerminalState = (s, m) => {
+    real = [s, m];
+    term.status(launching && s === "idle" ? "working" : s, m);
+  };
   chat.sinks.push({
     patch: (p) => {
       term.observe(p.upsert);
@@ -249,7 +254,10 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   chat.start(entry.sessionFile);
   if (task) {
     chat.send({ text: task, source: "external" }).then(
-      () => (launching = false),
+      () => {
+        launching = false;
+        term.status(...real);
+      },
       (e) => {
         launching = false;
         term.status("error", `the launch task: ${e instanceof Error ? e.message : e}`);
