@@ -16,7 +16,6 @@ type Json = Record<string, unknown>;
 export const APP_SOCKET = "herdr-app.sock";
 const OPENS = ["tab.new", "space.new", "pane.split", "terminal.open"];
 
-/** One app command, as the proxy sends it on. */
 export type AppCommand = { do: string; args: Json };
 
 /** The chat's host, as the proxy starts it: its chat arguments and first message come from the launch. */

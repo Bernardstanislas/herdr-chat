@@ -147,7 +147,6 @@ export class Terminal {
   private isTty: boolean;
   /** The provider, reported as `app=` in OSC 7501 so Herdr shows its icon. */
   private app: string;
-  /** The chat's open dialog, while typed input answers it. */
   private ask: TermAsk | null = null;
   onSubmit: (text: string, from?: string) => void = () => {};
   onAbort: () => void = () => {};

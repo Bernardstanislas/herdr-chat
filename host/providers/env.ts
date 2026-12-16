@@ -1,12 +1,10 @@
 // The environment an agent CLI runs in under the chat host.
 
-/** The host's proxies for Herdr (host/proxy): HC_SOCKET, HC_TERMINAL_SOCKET, HERDR_APP_HOME. Set once, at start. */
 let proxies: Record<string, string> = {};
 export function useProxies(env: Record<string, string>): void {
   proxies = env;
 }
 
-/** The variables every agent gets from the host: its mark (HERDR_CHAT_HOST) and the proxies. */
 export function hostEnv(): Record<string, string> {
   return { HERDR_CHAT_HOST: "1", ...proxies };
 }

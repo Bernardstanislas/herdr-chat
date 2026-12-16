@@ -58,7 +58,6 @@ function defaultStateDir(): string {
 }
 
 async function serve(a: Args, extra: { hint?: string; warning?: string | null } = {}): Promise<void> {
-  // A sub-agent chat's host inherits bin/as-chat on its PATH (the run the core proxy rewrote): its agent is the real one.
   if (process.env.PATH) process.env.PATH = dropAsChat(process.env.PATH);
   const chatId = a.flags.get("chat")?.[0] ?? die("serve needs --chat");
   if (!/^[\w.-]+$/.test(chatId)) die("--chat must be [A-Za-z0-9_.-]");
@@ -246,7 +245,6 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     log(`waiting up to ${waitMs} ms for pid ${afterPid} to exit`);
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
-  // The agents this chat's agent starts open as chats (host/proxy): its own Herdr sockets, before it starts.
   useProxies(await startProxies({ appHome, cwd, log }));
   chat.start(entry.sessionFile);
   if (task) {

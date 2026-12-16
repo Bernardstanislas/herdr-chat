@@ -7,8 +7,8 @@ import { join } from "node:path";
 
 const arg = (f) => process.argv[process.argv.indexOf(f) + 1];
 const log = arg("--log");
-let n = 0; // tabs and the app's shells
-let runs = 0; // terminal.run: t1, t2, …
+let n = 0;
+let runs = 0;
 const finished = new Set();
 
 // A chat host's run (`… serve --chat <id> … --state-dir <dir> …`): the host registers at once, as a real one does
@@ -66,7 +66,7 @@ function serve(socket, app) {
     let framed = false;
     const bytes = (b) => {
       appendFileSync(log, JSON.stringify({ via: "core", bytes: b.toString("base64") }) + "\n");
-      c.write(b); // the framed stream: echoed back
+      c.write(b);
     };
     c.on("data", (d) => {
       if (framed) return bytes(d);

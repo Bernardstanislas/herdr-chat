@@ -1,4 +1,3 @@
-// Claude Code's TUI arguments (`claude [options] [prompt]`), for a chat (host/providers/launch.ts).
 import { KEEP, KEEP1, KEEP_MANY, readLaunch, refuse, rules, type Launch } from "../launch.ts";
 
 const CLAUDE = {

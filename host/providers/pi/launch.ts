@@ -1,4 +1,3 @@
-// Pi's TUI arguments (`pi [options] [@files…] [messages…]`), for a chat (host/providers/launch.ts).
 import { KEEP, KEEP1, readLaunch, refuse, rules, type Launch } from "../launch.ts";
 
 const PI = {

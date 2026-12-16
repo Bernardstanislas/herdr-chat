@@ -1,5 +1,4 @@
-// Codex's TUI arguments (`codex [options] [prompt]`), for a chat (host/providers/launch.ts). The chat runs
-// `codex [options] app-server`: its options are the TUI's global ones.
+// The chat runs `codex [options] app-server`: only the TUI's global options carry over.
 import { KEEP, KEEP1, readLaunch, refuse, rules, type Launch } from "../launch.ts";
 
 const CODEX = {
