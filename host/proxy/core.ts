@@ -83,11 +83,12 @@ export function withNote(response: Record<string, unknown>, note: string): Recor
 
 /**
  * One direction of a connection: JSON lines, each passed through `line`, until `framed()` turns true; then bytes
- * as they come. Works on bytes, so the binary stream after the switch is never decoded.
+ * as they come. Works on bytes, so the binary stream after the switch is never decoded. `flush` sends a last line
+ * that has no newline (the client closed its side after it).
  */
-function pipe(to: Socket, line: (s: string) => string, framed: () => boolean): (chunk: Buffer) => void {
+function pipe(to: Socket, line: (s: string) => string, framed: () => boolean): { data: (chunk: Buffer) => void; flush: () => void } {
   let pending: Buffer = Buffer.alloc(0);
-  return (chunk) => {
+  const data = (chunk: Buffer) => {
     if (framed() && !pending.length) return void to.write(chunk);
     let buf: Buffer = pending.length ? Buffer.concat([pending, chunk]) : chunk;
     pending = Buffer.alloc(0);
@@ -102,6 +103,12 @@ function pipe(to: Socket, line: (s: string) => string, framed: () => boolean): (
     }
     if (buf.length) to.write(buf);
   };
+  const flush = () => {
+    if (!pending.length) return;
+    to.write(framed() ? pending : line(pending.toString("utf8")));
+    pending = Buffer.alloc(0);
+  };
+  return { data, flush };
 }
 
 /**
@@ -109,21 +116,23 @@ function pipe(to: Socket, line: (s: string) => string, framed: () => boolean): (
  * with `framed: true`; core→client as lines until that hello's reply, after which both ways are bytes.
  */
 export function startCoreProxy(o: { path: string; core: string; asChat: string; templates: Templates; hostPath: string; cwd: string; log: (m: string) => void }): Promise<Server> {
-  const server = createServer((client) => {
-    const core = createConnection(o.core);
+  // Half-open, as the core: a client may close its side after its last request (`echo … | hc connect`) and still
+  // read the reply.
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    const core = createConnection({ path: o.core, allowHalfOpen: true });
     const notes = new Map<unknown, string>();
     let framedId: unknown = undefined;
     let clientFramed = false;
     let coreFramed = false;
-    const end = (a: Socket, b: Socket) => {
-      a.on("end", () => b.end());
+    const up = pipe(core, (l) => rewriteRequest(l), () => clientFramed);
+    const down = pipe(client, (l) => rewriteResponse(l), () => coreFramed);
+    const link = (a: Socket, b: Socket, p: ReturnType<typeof pipe>) => {
+      a.on("data", p.data);
+      a.on("end", () => (p.flush(), b.end()));
       a.on("error", () => b.destroy());
-      a.on("close", () => b.destroy());
     };
-    end(client, core);
-    end(core, client);
-    client.on("data", pipe(core, (l) => rewriteRequest(l), () => clientFramed));
-    core.on("data", pipe(client, (l) => rewriteResponse(l), () => coreFramed));
+    link(client, core, up);
+    link(core, client, down);
     const rewriteRequest = (line: string): string => {
       let req: Record<string, unknown>;
       try {

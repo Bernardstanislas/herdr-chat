@@ -61,12 +61,13 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     { argv: ["pi", "go"], on: "m1", env: {}, labels: {} },
     { argv: ["pi", "@brief.md"], env: {}, labels: {} },
   ];
-  const lines = [...runs.map((p) => `node ${RPC} core ${q(JSON.stringify(p))}`), `node ${RPC} framed`];
+  const lines = [...runs.map((p) => `node ${RPC} core ${q(JSON.stringify(p))}`), `node ${RPC} framed`,
+    `node ${RPC} halfclose ${q(JSON.stringify({ argv: ["pi", "-p", "x"] }))}`];
   const h = await startHost({ name: "core-proxy", scenario: execs(lines), env: herdr.env, speed: 1 });
   try {
     await turn(h, lines.length);
     const sent = herdr.requests().filter((r) => r.method === "terminal.run").map((r) => r.params);
-    assert.equal(sent.length, runs.length, "every run reached the core");
+    assert.equal(sent.length, runs.length + 1, "every run reached the core");
     const host = process.env.PATH!;
     const asChat = (p: any) => p.env.PATH?.startsWith(`${AS_CHAT}:`);
 
@@ -96,6 +97,8 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     assert.equal(result(8).output, `herdr-chat: opened as a terminal: no file @brief.md in ${h.cwd}\n`);
     for (const i of [0, 2, 3, 5, 6]) assert.equal(result(i).output, "", `run ${i}: no note`);
     assert.equal(out[runs.length]!.trim(), "echoed", "after a framed hello, bytes pass both ways unchanged");
+    // A client that sends its last line without a newline and closes its side (`echo … | hc connect`) gets its reply.
+    assert.equal(JSON.parse(out[runs.length + 1]!).result.output, "herdr-chat: opened as a terminal: -p is a print mode\n");
     assert.match(herdr.requests().find((r) => r.method === "hello")?.method ?? "", /hello/);
   } finally {
     await h.stop();

@@ -61,7 +61,8 @@ function appDo(req) {
 
 function serve(socket, app) {
   rmSync(socket, { force: true });
-  return new Promise((resolve) => createServer((c) => {
+  // Half-open, as herdr-core: a client that closes its side after a last line with no newline still gets the reply.
+  return new Promise((resolve) => createServer({ allowHalfOpen: true }, (c) => {
     let buf = Buffer.alloc(0);
     let framed = false;
     const bytes = (b) => {
@@ -82,6 +83,10 @@ function serve(socket, app) {
         }
       }
       if (framed && buf.length) bytes(buf);
+    });
+    c.on("end", () => {
+      if (!framed && buf.length) c.emit("data", Buffer.from("\n"));
+      c.end();
     });
     c.on("error", () => {});
   }).listen(socket, resolve));
