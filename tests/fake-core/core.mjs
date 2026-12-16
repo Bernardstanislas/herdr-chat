@@ -48,7 +48,8 @@ function appDo(req) {
   if (a.space === "sp-gone") return { error: "no such space: sp-gone" };
   switch (req.do) {
     case "space.new":
-      return { space: "sp1", tab: "tb-shell", terminal: `shell${++n}` };
+      // A space named "doomed" is one whose next tab.new fails.
+      return { space: a.name === "doomed" ? "sp-gone" : "sp1", tab: "tb-shell", terminal: `shell${++n}` };
     case "tab.new":
     case "pane.split":
       return { space: a.space ?? "sp0", tab: `tb${++n}`, ...(props ? {} : { terminal: `shell${++n}` }) };

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { ROOT, startHost, idle, type Host } from "./harness.ts";
 
 const WIN = process.platform === "win32";
@@ -121,8 +121,14 @@ test("the app proxy: an agent's tab, space or split starts the chat's host (its 
     { do: "status", args: null },
     { do: "tab.new", args: { argv: ["pi"], folder: join(herdr.dir, "gone") } },
     { do: "tab.new", args: { argv: ["pi"], space: "sp-gone" } },
+    { do: "tab.new", args: { argv: ["pi", "@missing.md"] } },
+    { do: "tab.new", args: { argv: ["pi", "go"], folder: "~" } },
+    { do: "space.new", args: { argv: ["pi"], name: "named", tab: "the chat" } },
+    { do: "space.new", args: { argv: ["pi"], name: "doomed" } },
+    { do: "tab.new", args: { argv: ["pi", "go"] } },
   ];
-  const lines = cmds.map((c) => `node ${RPC} app ${q(JSON.stringify(c))}`);
+  const config = join(herdr.app, "mods", "chat", "config.json");
+  const lines = cmds.map((c, i) => `${i === cmds.length - 1 ? `echo '{}' > ${q(config)} && ` : ""}node ${RPC} app ${q(JSON.stringify(c))}`);
   const h = await startHost({ name: "app-proxy", scenario: execs(lines), env: herdr.env, speed: 1 });
   try {
     await turn(h, lines.length);
@@ -168,8 +174,27 @@ test("the app proxy: an agent's tab, space or split starts the chat's host (its 
     assert.equal(hosts[2].cwd, join(herdr.dir, "gone"));
     // A tab the app can't open: the app's error, and the host it started ended (no chat would ever show it).
     assert.equal(replies[5].error, "no such space: sp-gone");
-    assert.deepEqual(killed, ["t3", "t4"]);
-    assert.equal(sent.length, 7, "no tab for the host that didn't start");
+    assert.deepEqual(killed.slice(0, 2), ["t3", "t4"]);
+    assert.equal(sent[6].args.space, "sp-gone");
+
+    // An @file that isn't there: the app gets the command unchanged, the reply says why (as a TUI would show it).
+    assert.deepEqual(sent[7], { via: "app", ...cmds[6] });
+    assert.match(replies[6]["herdr-chat"], /^opened as a terminal: can't read an @file: .*missing\.md/);
+    // A folder of ~: the home folder.
+    assert.equal(hosts[4].cwd, homedir());
+    assert.equal(sent[8].args.props.cwd, homedir());
+    // space.new's tab name is the chat's tab.
+    assert.deepEqual(sent.slice(9, 12).map((r) => r.do), ["space.new", "tab.new", "tab.close"]);
+    assert.equal(sent[9].args.tab, undefined);
+    assert.equal(sent[10].args.name, "the chat");
+    // A space made for a chat whose tab can't open: closed, and the host ended.
+    assert.deepEqual(sent.slice(12, 15).map((r) => [r.do, r.args.id ?? r.args.name]), [["space.new", "doomed"], ["tab.new", "pi"], ["space.close", "sp-gone"]]);
+    assert.equal(sent[14].args.confirmed, true);
+    assert.deepEqual(killed.slice(2), [`t${hosts.length}`]);
+    // No host in config.json: the command goes to the app as it is, and says why.
+    assert.deepEqual(sent[15], { via: "app", ...cmds[10] });
+    assert.equal(replies[10]["herdr-chat"], "opened as a terminal: mods/chat/config.json names no host");
+    assert.equal(sent.length, 16);
   } finally {
     await h.stop();
     herdr.proc.kill();

@@ -824,7 +824,11 @@ else `~/.config`'s):
   `params.labels["herdr-chat.launched"] = "1"`. Nothing else changes: the core still runs the same name, still
   parents it from `caller`, still pastes a template's body and task;
 - **not a chat**: the params go through unchanged, and the response's `result.output` gains
-  `herdr-chat: opened as a terminal: <why>\n` (`hc` prints `output`).
+  `herdr-chat: opened as a terminal: <why>\n` (`hc` prints `output`). That is an argv the adapter refuses, a run
+  with `on` (another machine: chats run on this computer only), or an `@file` that isn't in the run's `cwd`.
+
+The proxy is half-open, as the core: a client that closes its side after its last request (`echo … | hc connect`,
+with or without a final newline) still gets the reply.
 
 A template whose command is `herdr-chat-subagent` (`pi-chat` …) goes through. A sub-agent chat's host takes
 `bin/as-chat` off its own `PATH` before it starts its agent.
@@ -840,7 +844,7 @@ adapter reads as a chat, it opens a chat instead, in two parts:
    "--task=<text>"?, "--<agent>", <its command>?, "--", <config args>, <launch args>]`, `cwd`, `keep: true`,
    `no_parent: true`, `labels: {"herdr-chat.chat": <id>, "herdr-chat.role": "host"}`. The app home is the real
    one, the settings are the install's and the person's (`host/settings.ts`). The id is a fresh `c-<8 hex>`, the
-   cwd `args.folder` or the host's folder; the launch args are the chat arguments (`tuiLaunch`); the task is the
+   cwd `args.folder` (a leading `~` is the home folder) or the host's folder; the launch args are the chat arguments (`tuiLaunch`); the task is the
    argv's words and `@file`s, then `args.task`. The proxy waits (up to 10 s) for the chat's registry entry to
    have a `port`: the host writes it as soon as it listens, before its agent starts.
 2. **The chat**, with New chat's props `{chat, provider, cwd}`. It finds the registry and attaches; it never
@@ -849,14 +853,15 @@ adapter reads as a chat, it opens a chat instead, in two parts:
    - `tab.new` → `tab.new` with `mod: "chat", props` (its `name`, `space`, `focus` kept);
    - `pane.split` → `pane.split` with `mod: "chat", props` (its `direction`, `pane` kept);
    - `terminal.open` → `pane.split` for `place: "right"|"down"`, else `tab.new`;
-   - `space.new` → `space.new` (no argv), `tab.new` with the chat in that space, then `tab.close` of the space's
-     first tab (its shell).
+   - `space.new` → `space.new` (no argv, its `folder` the chat's cwd), `tab.new` with the chat in that space (named
+     `args.tab`), then `tab.close` of the space's first tab (its shell).
 
 The reply is the app's, without its `terminal`, plus `chat: <id>` and `terminal: <address>`, the host's (for
 `hc wait`, `hc send`). A host that ends or doesn't register in time: `{"error": "herdr-chat: the chat's host didn't
-start (its log: …)"}`, and no tab opens. An app command that fails: the app's reply, and the host is ended. No
-config `host`, or no core socket: an error. Refused (an argv the adapter doesn't read, another `machine`): the
-command goes to the app unchanged, and the reply gains `"herdr-chat": "opened as a terminal: <why>"`. Any other
+start (its log: …)"}`, and no tab opens. An app command that fails: the app's reply, the host is ended, and a space
+made for the chat is closed (`space.close`). Refused (an argv the adapter doesn't read, another `machine`, an
+`@file` it can't read, no config `host`, no core socket): the command goes to the app unchanged, and the reply
+gains `"herdr-chat": "opened as a terminal: <why>"`. Any other
 command passes through. A chat opened this way has no parent, as a TUI tab has none. Reopened later, it is any
 chat: its host got the task once, and a restart starts the agent without it.
 

@@ -6,9 +6,9 @@
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { agentOf, tuiLaunch } from "../providers/index.ts";
-import { composeTask } from "../subagent.ts";
+import { composeTask, expandHome } from "../subagent.ts";
 import { readRegistry } from "../registry.ts";
 import { readChatConfig, type ChatConfig } from "../settings.ts";
 
@@ -38,8 +38,14 @@ export function planOpen(req: Json, o: { cwd: string; chat: string; read: (path:
   if (typeof args.machine === "string" && args.machine) return { refused: `it's on ${args.machine}: chats run on this computer only` };
   const launch = tuiLaunch(provider, argv.slice(1));
   if (!launch.chat) return { refused: launch.why };
-  const cwd = typeof args.folder === "string" && args.folder ? args.folder : o.cwd;
-  const text = [composeTask(launch.task, launch.files, cwd, o.read), typeof args.task === "string" && args.task ? args.task : null].filter(Boolean).join("\n\n");
+  const cwd = resolve(o.cwd, typeof args.folder === "string" && args.folder ? expandHome(args.folder) : ".");
+  let files: string | null;
+  try {
+    files = composeTask(launch.task, launch.files, cwd, o.read);
+  } catch (e) {
+    return { refused: `can't read an @file: ${e instanceof Error ? e.message : e}` };
+  }
+  const text = [files, typeof args.task === "string" && args.task ? args.task : null].filter(Boolean).join("\n\n");
   const host: HostLaunch = { chat: o.chat, provider, cwd, args: launch.args, task: text || null };
   // New chat's props: the chat attaches to the host the proxy started.
   const props: Json = { chat: o.chat, provider, cwd };
@@ -56,8 +62,9 @@ export function planOpen(req: Json, o: { cwd: string; chat: string; read: (path:
         ? plan([{ do: "pane.split", args: { direction: args.place, mod: "chat", props } }])
         : plan([chatTab(pick(["name"]))]);
     default:
-      // The space, then the chat's tab in it (its space from the first reply), then the space's shell tab closes.
-      return plan([{ do: "space.new", args: pick(["name", "folder", "tab", "focus"]) }, chatTab(pick(["focus"]))], true);
+      // The space, then the chat's tab in it (its space from the first reply, `tab` its name), then the space's shell tab closes.
+      return plan([{ do: "space.new", args: { ...pick(["name", "focus"]), folder: cwd } },
+        chatTab({ ...pick(["focus"]), ...(typeof args.tab === "string" && args.tab ? { name: args.tab } : {}) })], true);
   }
 }
 
@@ -143,14 +150,17 @@ export async function startAppProxy(o: { dir: string; real: string; core: string
   const open = async (req: Json): Promise<Json | null> => {
     const plan = planOpen(req, { cwd: o.cwd, chat: `c-${randomBytes(4).toString("hex")}`, read: o.read });
     if (!plan) return null;
-    if ("refused" in plan) {
-      o.log(`app proxy: ${String(req.do)} stays a terminal: ${plan.refused}`);
-      return { ...(await request(app, req)), "herdr-chat": `opened as a terminal: ${plan.refused}` };
-    }
+    // The command as the agent sent it, and why it isn't a chat.
+    const asTerminal = async (why: string) => {
+      o.log(`app proxy: ${String(req.do)} stays a terminal: ${why}`);
+      return { ...(await request(app, req)), "herdr-chat": `opened as a terminal: ${why}` };
+    };
+    if ("refused" in plan) return asTerminal(plan.refused);
     // The host first: a mod pane's view (which would start it) runs only once its tab shows, and a parent's tab
     // usually opens in the background.
     const params = hostRun(plan.host, readChatConfig(o.real), o.real);
-    if (!o.core || !params) return { error: `herdr-chat: can't start the chat's host: ${o.core ? "mods/chat/config.json has no \"host\"" : "no herdr-core socket"}` };
+    if (!o.core) return asTerminal("no herdr-core socket to start the chat's host on");
+    if (!params) return asTerminal("mods/chat/config.json names no host");
     const core = o.core;
     o.log(`app proxy: ${String(req.do)} opens chat ${plan.chat}`);
     const terminal = String((await rpc(core, "terminal.run", params)).address ?? "");
@@ -166,11 +176,16 @@ export async function startAppProxy(o: { dir: string; real: string; core: string
     }
     let reply: Json = {};
     let firstTab: unknown = null;
+    let space: unknown = null;
     for (const step of plan.steps) {
       const args = step.do === "tab.new" && reply.space ? { ...step.args, space: reply.space } : step.args;
       const r = await request(app, { do: step.do, args });
-      if (r.error) return (await endHost(`${step.do} failed`), r);
-      if (step.do === "space.new") firstTab = r.tab;
+      if (r.error) {
+        // A space this made for the chat goes with it.
+        if (space) await request(app, { do: "space.close", args: { id: space, confirmed: true } }).catch(() => {});
+        return (await endHost(`${step.do} failed`), r);
+      }
+      if (step.do === "space.new") (firstTab = r.tab), (space = r.space);
       reply = { ...reply, ...r };
     }
     if (plan.closeFirstTab && firstTab) await request(app, { do: "tab.close", args: { id: firstTab, confirmed: true } }).catch(() => {});
