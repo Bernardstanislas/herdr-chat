@@ -98,6 +98,7 @@ Behaviour that mirrors Pi 1.5:
 | `{"compaction": {reason, duration, tokensBefore, tokensAfter, error}}` | `compaction_start`, then `compaction_end` |
 | `{"extensionError": {path, event, error}}` | `extension_error` |
 | `{"big": {bytes, toolCallId, type}}` | One oversized `tool_execution_update` (or `type`) whose text is `bytes` long (9 MiB default) |
+| `{"exec": "sh line"}` | Runs the line with `/bin/sh -c` in fake-pi's own environment and folder (what the host gives its agent: `HC_SOCKET`, `HERDR_APP_HOME`, …), then reports it as a finished bash tool: stdout and stderr as its output, its exit code. |
 | `{"run": [Step, …]}` | A whole run nobody prompted (an autonomous run) |
 | `{"hang": ms?}` | Waits for an abort (or `ms`) |
 | `{"crash": code}` | Exits with that code at once |

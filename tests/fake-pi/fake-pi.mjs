@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, ren
 import { randomUUID, randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 
 const VERSION = "1.5.0";
 const argv = process.argv.slice(2);
@@ -430,6 +431,10 @@ function runScenario() {
       await streamAssistant(step.assistant, ctx);
     } else if (step.tool) {
       await runTool(step.tool, ctx);
+    } else if (step.exec !== undefined) {
+      // A shell line run in fake-pi's own environment (what the host gives its agent), as a bash tool's result.
+      const r = spawnSync("/bin/sh", ["-c", step.exec], { encoding: "utf8", cwd: process.cwd(), env: process.env, timeout: 30_000 });
+      await runTool({ name: "bash", args: { command: step.exec }, output: `${r.stdout ?? ""}${r.stderr ?? ""}`, exitCode: r.status ?? 1, isError: r.status !== 0 }, ctx);
     } else if (step.ui) {
       out({ type: "extension_ui_request", id: `ui-${++S.uiSeq}`, ...step.ui });
     } else if (step.custom) {

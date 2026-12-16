@@ -21,6 +21,8 @@ import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
 import { readChatConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
+import { dropAsChat, startProxies } from "./proxy/index.ts";
+import { useProxies } from "./providers/env.ts";
 
 const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--task=<text>] [--<provider> <cmd>] [-- <agent args>]
   (--task: the first message, sent once the agent is ready; the terminal reports working from its first status until that turn ends)
@@ -56,6 +58,8 @@ function defaultStateDir(): string {
 }
 
 async function serve(a: Args, extra: { hint?: string; warning?: string | null } = {}): Promise<void> {
+  // A sub-agent chat's host inherits bin/as-chat on its PATH (the run the core proxy rewrote): its agent is the real one.
+  if (process.env.PATH) process.env.PATH = dropAsChat(process.env.PATH);
   const chatId = a.flags.get("chat")?.[0] ?? die("serve needs --chat");
   if (!/^[\w.-]+$/.test(chatId)) die("--chat must be [A-Za-z0-9_.-]");
   const cwd = resolve(a.flags.get("cwd")?.[0] ?? process.cwd());
@@ -179,8 +183,9 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   // Its chat's pane closed: its own hidden pane (and the tab) closes, then it exits (panewatch.ts).
   // Only then is the chat closed: any other end (a restart, its kill, a take-over) leaves a composer
   // that still holds the attachments.
+  const appHome = resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir()));
   const watch = terminalId
-    ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome: resolve(a.flags.get("app-home")?.[0] ?? appHomeOf(process.env, homedir())),
+    ? new PaneWatch({ chat: chatId, terminal: terminalId, appHome,
         hc: process.env.HERDR_CHAT_HC || "hc", log, onGone: () => {
           attachments.clear();
           void exit(0);
@@ -241,6 +246,8 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     log(`waiting up to ${waitMs} ms for pid ${afterPid} to exit`);
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
+  // The agents this chat's agent starts open as chats (host/proxy): its own Herdr sockets, before it starts.
+  useProxies(await startProxies({ appHome, cwd, log }));
   chat.start(entry.sessionFile);
   if (task) {
     chat.send({ text: task, source: "external" }).then(
