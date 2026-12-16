@@ -883,7 +883,9 @@ Until the dialog closes, typed input (`hc send`, a paste and Enter) answers it i
   takes several, with commas (`1, prod`);
 - the arrow keys (`hc keys <t> down`) move a selection, printed as `> 2. Block`, and Enter alone picks it;
 - anything else typed prints `! Not one of the choices: …` and waits; Esc cancels the dialog, as in the chat.
-- `hc send` wraps its text in `<hc from=…>`: a sent text that is an answer answers the dialog; any other
-  sent text (a helper's report) is a message, as when no dialog is open.
+- `hc send` wraps its text in `<hc from=…>`, and so do the core's own notes (a helper exited, is blocked) and a
+  helper's report. A sent text answers the dialog only when it is exactly a choice: its number, its label, or
+  `y`/`n` for a confirm. It never answers an input, an editor or a question's free text. Any other sent text is a
+  message, as when no dialog is open.
 
 The answer goes through `dialog_answer`'s checks.

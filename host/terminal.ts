@@ -160,8 +160,8 @@ export class Terminal {
     this.parser.onSubmit = (raw) => {
       const { text, from } = parseHcEnvelope(raw);
       if (!text.trim()) return;
-      // While a dialog is open, text answers it. `hc send` wraps every text in its envelope, a parent's answer
-      // too: a sent text that isn't an answer (a helper's report) stays a message.
+      // While a dialog is open, text answers it. `hc send` wraps every text in its envelope (a parent's answer, a
+      // helper's report, the core's notes): a sent text answers only by a choice, anything else stays a message.
       if (this.ask && this.answer(text, from === undefined)) return;
       this.onSubmit(text, from);
     };
@@ -185,7 +185,7 @@ export class Terminal {
 
   /** Whether `text` was taken as the dialog's answer. A text that isn't one is refused with why when `typed`. */
   private answer(text: string | null, typed = true): boolean {
-    const r = readAnswer(this.ask!, text);
+    const r = readAnswer(this.ask!, text, !typed);
     if ("error" in r) {
       if (typed) this.line(`! ${r.error}`);
       return typed;

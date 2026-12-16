@@ -201,6 +201,10 @@ test("a dialog on the terminal: printed with numbered choices; `2` + Enter, `↓
     h.writeStdin("y\r");
     await dialog("Name for the backup?");
     await h.waitTranscript(/Cache cleared/);
+    // The core's note (a helper exited) at an input: a message, not the answer.
+    h.writeStdin('\u001b[200~<hc from="t8 helper">t8 helper exited (0)</hc>\u001b[201~\r');
+    await c.waitFor((x) => (x.state.queue?.steeringFrom ?? []).includes("t8 helper"), 5000, "the note is a message");
+    assert.equal(c.state.dialog?.title, "Name for the backup?", "a note doesn't answer an input");
     h.writeStdin("\u001b");
     await c.waitFor((x) => idle(x) && !x.state.dialog, 5000, "Esc cancelled the input");
     assert.equal(c.items.filter((i) => i.kind === "user" && !i.from).length, 2, "answers are not messages");
@@ -225,4 +229,7 @@ test("a questions dialog on the terminal: each question in turn, by number, name
   const byEnter = readAnswer(first, null);
   assert.ok("next" in byEnter && byEnter.next.answers.db === "SQLite");
   assert.deepEqual(readAnswer(typed.next, "4"), { error: "Not one of the choices: answer 1–3 or a choice's name." });
+  // Sent (hc send): a choice answers, free text doesn't.
+  assert.ok("error" in readAnswer(first, "DuckDB", true));
+  assert.ok("next" in readAnswer(first, "postgres", true));
 });

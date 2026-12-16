@@ -60,9 +60,10 @@ export function move(a: TermAsk, by: 1 | -1): TermAsk | null {
 
 /**
  * Typed text (`null`: Enter alone, the arrow keys' choice) as the dialog's answer: the answer to send, the next
- * question with this one's answer kept, or why it isn't one.
+ * question with this one's answer kept, or why it isn't one. `sent` text (`hc send`, which a core note or a helper's
+ * report also is) answers only by a choice: never an input, an editor or a question's free answer.
  */
-export function readAnswer(a: TermAsk, text: string | null): { answer: DialogAnswer } | { next: TermAsk } | { error: string } {
+export function readAnswer(a: TermAsk, text: string | null, sent = false): { answer: DialogAnswer } | { next: TermAsk } | { error: string } {
   const d = a.dialog;
   const list = choices(a);
   const t = text?.trim() ?? null;
@@ -90,7 +91,7 @@ export function readAnswer(a: TermAsk, text: string | null): { answer: DialogAns
     }
     case "input":
     case "editor":
-      return t === null ? { error: "Type the answer." } : { answer: { dialog: d.id, value: text! } };
+      return t === null || sent ? { error: "Type the answer." } : { answer: { dialog: d.id, value: text! } };
     case "questions": {
       const q = d.questions[a.question]!;
       let value: string | string[];
@@ -102,7 +103,7 @@ export function readAnswer(a: TermAsk, text: string | null): { answer: DialogAns
       } else {
         const i = pick();
         if (i !== null) value = q.multiSelect ? [list[i]!] : list[i]!;
-        else if (q.allowOther && t) value = text!.trim();
+        else if (q.allowOther && t && !sent) value = text!.trim();
         else return notOne;
       }
       const answers = { ...a.answers, [q.id]: value };
