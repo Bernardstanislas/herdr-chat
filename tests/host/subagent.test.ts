@@ -25,7 +25,7 @@ const FAKE_HC = join(ROOT, "tests", "fake-hc", "hc.mjs");
 const LOAD_MS = 45_000;
 const statuses = (s: string) => [...s.matchAll(/\u001b\]7501;state=(\w+):app=(\w+)/g)].map((m) => `${m[1]}:${m[2]}`);
 
-function launch(name: string, opts: { args?: string[]; env?: Record<string, string>; dir?: string } = {}) {
+function launch(name: string, opts: { args?: string[]; env?: Record<string, string>; dir?: string; launcher?: string } = {}) {
   const dir = opts.dir ?? realpathSync(mkdtempSync(join(tmpdir(), `herdr-chat-sub-${name}-`)));
   const app = join(dir, "app");
   const cwd = join(dir, "repo");
@@ -48,7 +48,7 @@ function launch(name: string, opts: { args?: string[]; env?: Record<string, stri
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith("HC_") && !k.startsWith("HERDR_") && !k.startsWith("HERDR_CHAT_")) env[k] = v;
   Object.assign(env, { HERDR_APP_HOME: app, HC_TERMINAL_ID: "t99" }, opts.env ?? {});
   const proc = WIN ? spawn(process.execPath, [LAUNCHER, ...(opts.args ?? [])], { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
-    : spawn(LAUNCHER, opts.args ?? [], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+    : spawn(opts.launcher ?? LAUNCHER, opts.args ?? [], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let screen = "";
   proc.stdout!.on("data", (d) => (screen += d.toString("utf8")));
   proc.stderr!.on("data", (d) => (screen += d.toString("utf8")));
@@ -211,6 +211,39 @@ test("herdr-chat-subagent --session <file>: the host resumes that session (its h
       c.close();
     }
     assert.match(readFileSync(session, "utf8"), /quick: and the lexer\?/, "the chat writes on in the TUI's session file");
+  } finally {
+    h.proc.kill("SIGHUP");
+    await h.exited;
+  }
+});
+
+// An agent in a chat ran `hc run … pi --model … @brief.md "task"`; the chat's core proxy put bin/as-chat first on that run's
+// PATH, so `pi` is bin/as-chat/pi. The parent then runs `hc wait`: it must not return before the task's turn ends.
+test("bin/as-chat/pi with a TUI's arguments: a chat with the model, the @file and the task as its first message; working from its first status until that turn ends", { skip: WIN && "no sh shims on Windows" }, async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "herdr-chat-sub-tui-")));
+  mkdirSync(join(dir, "repo"), { recursive: true });
+  writeFileSync(join(dir, "repo", "brief.md"), "Review the parser.\nReport with hc send.");
+  const h = launch("tui", { dir, launcher: join(ROOT, "bin", "as-chat", "pi"), args: ["--model", "fake/sub-model", "--thinking", "high", "@brief.md", "quick:", "go"] });
+  try {
+    await h.waitStatus(/^(done|error)/, LOAD_MS, "the task's turn ended");
+    const turns = h.statuses.filter((s, i, a) => s !== a[i - 1]);
+    assert.deepEqual(turns, ["working:pi", "done:pi"], "no idle before the task's turn: hc wait waits for it");
+    const start = JSON.parse(readFileSync(h.piLog, "utf8").split("\n")[0]!);
+    const argv: string[] = start.argv;
+    assert.equal(argv[argv.indexOf("--model") + 1], "fake/sub-model");
+    assert.equal(argv[argv.indexOf("--thinking") + 1], "high");
+    assert.ok(!argv.some((x) => x.startsWith("@") || x === "go"), `no @file or task in Pi's argv: ${argv.join(" ")}`);
+    const chat = h.chat()!;
+    const reg = readRegistry(h.stateDir, chat)!;
+    const c = await ChatClient.connect(reg.port!, reg.token, "mod");
+    try {
+      await c.waitFor((x) => x.items.some((i) => i.kind === "assistant" && !i.streaming), LOAD_MS, "the answer");
+      const user = c.items.find((i) => i.kind === "user")!;
+      assert.equal(user.text, `<file name="${join(dir, "repo", "brief.md")}">\nReview the parser.\nReport with hc send.\n</file>\n\nquick: go`);
+      assert.equal(user.source, "external");
+    } finally {
+      c.close();
+    }
   } finally {
     h.proc.kill("SIGHUP");
     await h.exited;

@@ -1,0 +1,4 @@
+#!/bin/sh
+# `pi …` run by an agent in a chat opens as a chat: the chat's core proxy (host/proxy/core.ts) puts this folder
+# first on that run's PATH.
+exec "$(dirname "$0")/../herdr-chat-subagent" --tui pi -- "$@"

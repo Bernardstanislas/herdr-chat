@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // herdr-chat-host: serve | run | tui-session | inspect | send | op | build
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { Chat } from "./chat.ts";
@@ -22,10 +22,13 @@ import { readChatConfig } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
 
-const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--<provider> <cmd>] [-- <agent args>]
+const USAGE = `herdr-chat-host serve   --chat <id> --cwd <dir> --state-dir <dir> [--provider pi] [--session <file>] [--after-pid <pid> [--model <provider/id>] [--thinking <level>]] [--app-home <dir>] [--task=<text>] [--<provider> <cmd>] [-- <agent args>]
+  (--task: the first message, sent once the agent is ready; the terminal reports working from its first status until that turn ends)
   (--app-home: the Herdr app's home, whose app it asks to close its hidden pane once its chat's pane is gone; default $HERDR_APP_HOME, else ~/.config/herdr-app)
   (--provider defaults to the chat's registered provider, else pi; --pi <cmd> or HERDR_CHAT_PI picks the pi binary)
 herdr-chat-host run     [--provider pi|claude|codex|agy|omp|devin] [--session <file>] [--cwd <dir>] [-- <agent args>]
+herdr-chat-host run     --tui <agent> -- <the agent's TUI arguments>
+  (bin/as-chat/<agent>: the TUI's command line, read by the agent's adapter into chat arguments and a launch task)
   (a sub-agent chat, for \`hc run\`: a fresh chat id, the app's state dir and the chat mod's config.json, labels its own terminal)
 herdr-chat-host tui-session --provider <id> --terminal <json> --cwd <dir> [--label <session>]
   (Continue as chat: the TUI's process and the session it has open, as JSON {pid, group, session, model, thinking, args}; exit 2 with why not.
@@ -142,7 +145,10 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     onShutdown: () => void exit(0),
   });
   const server = new ChatServer(chat, token, log);
-  chat.onTerminalState = (s, m) => term.status(s, m);
+  // A launch task: `hc wait` right after `hc run` waits for it, so the terminal is working until its turn ends.
+  const task = a.flags.get("task")?.[0] || null;
+  let launching = Boolean(task);
+  chat.onTerminalState = (s, m) => term.status(launching && s === "idle" ? "working" : s, m);
   chat.sinks.push({
     patch: (p) => {
       term.observe(p.upsert);
@@ -215,7 +221,7 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
   term.line(`herdr-chat-host · chat ${chatId} · ${cwd}`);
   if (extra.hint) term.line(extra.hint);
   if (extra.warning) term.line(`! ${extra.warning}`);
-  term.status("idle");
+  term.status(launching ? "working" : "idle");
   term.title(chat.chatTitle());
   term.start();
   watch?.start();
@@ -227,6 +233,16 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     for (const t0 = Date.now(); pidAlive(afterPid!) && Date.now() - t0 < waitMs; ) await new Promise((r) => setTimeout(r, 100));
   }
   chat.start(entry.sessionFile);
+  if (task) {
+    chat.send({ text: task, source: "external" }).then(
+      () => (launching = false),
+      (e) => {
+        launching = false;
+        term.status("error", `the launch task: ${e instanceof Error ? e.message : e}`);
+        term.line(`! the launch task: ${e instanceof Error ? e.message : e}`);
+      },
+    );
+  }
   if (handModel || handThinking) {
     void chat.whenReady().then(async () => {
       if (chat.state.phase === "conflict") return;
@@ -273,7 +289,7 @@ async function main(): Promise<void> {
       let plan;
       try {
         const appHome = appHomeOf(process.env, homedir());
-        plan = planSubagent({ args: a, env: process.env, cwd: process.cwd(), home: homedir(), config: readChatConfig(appHome), chat: newChatId() });
+        plan = planSubagent({ args: a, env: process.env, cwd: process.cwd(), home: homedir(), config: readChatConfig(appHome), chat: newChatId(), read: (f) => readFileSync(f, "utf8") });
       } catch (e) {
         die(e instanceof Error ? e.message : String(e));
       }

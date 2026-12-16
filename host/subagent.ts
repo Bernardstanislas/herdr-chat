@@ -14,7 +14,7 @@
 import { randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
 import type { Args } from "./args.ts";
-import { DEFAULT_PROVIDER, providerNames } from "./providers/index.ts";
+import { DEFAULT_PROVIDER, providerNames, tuiLaunch } from "./providers/index.ts";
 import type { ChatConfig } from "./settings.ts";
 import { execFileSyncResolved } from "./process.ts";
 
@@ -42,11 +42,22 @@ export function appHomeOf(env: NodeJS.ProcessEnv, home: string): string {
 export const newChatId = (): string => `c-${randomBytes(4).toString("hex")}`;
 
 
-/** Pure: what the launcher does, from its arguments, environment and the chat mod's config. */
-export function planSubagent(o: { args: Args; env: NodeJS.ProcessEnv; cwd: string; home: string; config: ChatConfig; chat: string }): SubagentPlan {
+/** A launch task with its `@file`s read into it, each as a `<file name="…">` block before the text. */
+export function composeTask(task: string | null, files: string[], cwd: string, read: (path: string) => string): string | null {
+  const blocks = files.map((f) => `<file name="${resolve(cwd, f)}">\n${read(resolve(cwd, f))}\n</file>`);
+  const all = [...blocks, ...(task ? [task] : [])].join("\n\n");
+  return all || null;
+}
+
+/**
+ * What the launcher does, from its arguments, environment and the chat mod's config. `--tui <agent> -- <argv>`:
+ * the agent's TUI command line (bin/as-chat), read by its adapter; `read` reads its `@file`s.
+ */
+export function planSubagent(o: { args: Args; env: NodeJS.ProcessEnv; cwd: string; home: string; config: ChatConfig; chat: string; read: (path: string) => string }): SubagentPlan {
   const { args: a, env, config } = o;
   if (a.flags.has("chat")) throw new Error("run makes its own chat id (--chat is for serve)");
-  const provider = a.flags.get("provider")?.[0] ?? DEFAULT_PROVIDER;
+  const tui = a.flags.get("tui")?.[0];
+  const provider = tui ?? a.flags.get("provider")?.[0] ?? DEFAULT_PROVIDER;
   if (!providerNames().includes(provider)) throw new Error(`unknown --provider ${provider} (known: ${providerNames().join(", ")})`);
   const appHome = appHomeOf(env, o.home);
   const stateDir = join(appHome, "data", "herdr-chat");
@@ -59,6 +70,15 @@ export function planSubagent(o: { args: Args; env: NodeJS.ProcessEnv; cwd: strin
   const agent = a.flags.get(provider)?.[0] ?? settings.command;
   if (agent) flags.set(provider, [agent]);
   const cfgArgs = settings.args;
+  let after = a.after;
+  if (tui) {
+    // The proxy that sent this launch here asked the same question first: a "no" now is a bug, said loudly.
+    const launch = tuiLaunch(provider, a.after);
+    if (!launch.chat) throw new Error(`${provider} ${a.after.join(" ")}: not a chat: ${launch.why}`);
+    after = launch.args;
+    const task = composeTask(launch.task, launch.files, cwd, o.read);
+    if (task) flags.set("task", [task]);
+  }
   const extra: Record<string, string> = {};
   for (const [k, v] of Object.entries(settings.env)) if (env[k] === undefined) extra[k] = v;
   if (config.node && env.HERDR_CHAT_NODE === undefined) extra.HERDR_CHAT_NODE = config.node;
@@ -68,7 +88,7 @@ export function planSubagent(o: { args: Args; env: NodeJS.ProcessEnv; cwd: strin
     hc: env.HERDR_CHAT_HC || config.hc || "hc",
     labels: [`herdr-chat.chat=${o.chat}`, "herdr-chat.role=subagent", `herdr-chat.provider=${provider}`],
     env: extra,
-    serve: { cmd: "serve", flags, rest: [], after: [...cfgArgs, ...a.after] },
+    serve: { cmd: "serve", flags, rest: [], after: [...cfgArgs, ...after] },
     hint: `sub-agent chat · in Herdr: right-click → Open as chat`,
   };
 }
