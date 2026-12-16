@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.8.0](https://github.com/ChmaraX/herdr-chat/compare/v0.7.0...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* **agents:** highlight the focused chat, and support sheet-side ([#95](https://github.com/ChmaraX/herdr-chat/issues/95)) ([136d748](https://github.com/ChmaraX/herdr-chat/commit/136d7484ea796f1671c6b6eca5ee8c8be9b7e226))
+* **agy:** Continue as chat for Antigravity TUIs ([#83](https://github.com/ChmaraX/herdr-chat/issues/83)) ([98fefae](https://github.com/ChmaraX/herdr-chat/commit/98fefaef2f835c7a8e86c884d78037bf82027854))
+* **box:** box scene and typecheck, AGENTS.md and the pull-request skill ([#79](https://github.com/ChmaraX/herdr-chat/issues/79)) ([c9dda7d](https://github.com/ChmaraX/herdr-chat/commit/c9dda7dc2c87b37bef5791943a78b292904228db))
+* **chat:** show a loading chip at once when an image is pasted ([#109](https://github.com/ChmaraX/herdr-chat/issues/109)) ([f996973](https://github.com/ChmaraX/herdr-chat/commit/f9969733aa784348313539222e929e43590a428e))
+* **chat:** show the account's usage limits; "cost": false hides the cost ([#71](https://github.com/ChmaraX/herdr-chat/issues/71)) ([28fdf43](https://github.com/ChmaraX/herdr-chat/commit/28fdf430ab6f8b764959294d017770ebb3e85b01))
+* **chat:** switching to a chat's tab focuses the composer ([#100](https://github.com/ChmaraX/herdr-chat/issues/100)) ([b1cae98](https://github.com/ChmaraX/herdr-chat/commit/b1cae98e2dc51bf26f19bdb42b3c2ffb6b0ce493))
+* **devin:** Devin as a provider over ACP ([#80](https://github.com/ChmaraX/herdr-chat/issues/80)) ([e036f80](https://github.com/ChmaraX/herdr-chat/commit/e036f803dcbc5d351eb0975bcd0cdbf2409cbe51))
+* **omp:** omp (oh-my-pi) as an agent, over ACP ([#89](https://github.com/ChmaraX/herdr-chat/issues/89)) ([2a5a182](https://github.com/ChmaraX/herdr-chat/commit/2a5a182cee0ec94e0af6d7ebe30b39fc5cd13245))
+
+
+### Bug Fixes
+
+* **chat:** a card that grows with its top off screen grows downward ([#91](https://github.com/ChmaraX/herdr-chat/issues/91)) ([283f324](https://github.com/ChmaraX/herdr-chat/commit/283f324e5891a1fe688ac0093a6aefde68c20f1a))
+* **chat:** a long message from an extension folds into a card and no longer flickers ([#90](https://github.com/ChmaraX/herdr-chat/issues/90)) ([89aebc8](https://github.com/ChmaraX/herdr-chat/commit/89aebc885a4fda0bfeff37ed67bbce7387aa22c3))
+* **chat:** dialog cards wrap long options and scroll when tall ([#98](https://github.com/ChmaraX/herdr-chat/issues/98)) ([f649223](https://github.com/ChmaraX/herdr-chat/commit/f649223bfc2b25b4db4e593e93ccd263bb516ad4))
+* **chat:** extend a code card's word or line selection on drag ([#86](https://github.com/ChmaraX/herdr-chat/issues/86)) ([9b090cc](https://github.com/ChmaraX/herdr-chat/commit/9b090cc9d157f7d3749d60d998d544b4916f3081))
+* **chat:** make links in question prompts clickable ([#104](https://github.com/ChmaraX/herdr-chat/issues/104)) ([862f6e1](https://github.com/ChmaraX/herdr-chat/commit/862f6e1ff70616f89986e31f198eaca368222be2))
+* **chat:** open file links in chat answers ([#106](https://github.com/ChmaraX/herdr-chat/issues/106)) ([8a98b89](https://github.com/ChmaraX/herdr-chat/commit/8a98b89c5a65e0be25b3f740a5810562191d5d1a))
+* **chat:** select and copy a tool card's output ([#105](https://github.com/ChmaraX/herdr-chat/issues/105)) ([a3962d0](https://github.com/ChmaraX/herdr-chat/commit/a3962d0e63be63840f03b10e6894de2a84d7a0e3))
+* **claude:** start in Bypass when the user's default mode is bypass ([#87](https://github.com/ChmaraX/herdr-chat/issues/87)) ([2c92887](https://github.com/ChmaraX/herdr-chat/commit/2c928871cd4b589dae37097a9f946582ebb61968))
+* **host:** a recovered auto-retry ends the run as done, not error ([#108](https://github.com/ChmaraX/herdr-chat/issues/108)) ([af79b88](https://github.com/ChmaraX/herdr-chat/commit/af79b88078d8b56c5276cc0d5f7cf5e320b54d8a))
+* **update:** the release lookup sends a User-Agent, so updates are offered ([#69](https://github.com/ChmaraX/herdr-chat/issues/69)) ([a08e293](https://github.com/ChmaraX/herdr-chat/commit/a08e2938b4b35766d1651604e904e0a45414e2e0))
+
+
+### Performance Improvements
+
+* **claude:** /clear runs in the running CLI instead of restarting it ([#64](https://github.com/ChmaraX/herdr-chat/issues/64)) ([76072f0](https://github.com/ChmaraX/herdr-chat/commit/76072f0ba39ce399d56697b0a5c59146b00e10fa))
+* **host:** stream assistant and thinking items as deltas ([#75](https://github.com/ChmaraX/herdr-chat/issues/75)) ([dd9ed3f](https://github.com/ChmaraX/herdr-chat/commit/dd9ed3f9cf52abb3e97a0057062e7b36837291e0))
+
 ## [0.7.0](https://github.com/ChmaraX/herdr-chat/compare/v0.6.0...v0.7.0) (2026-11-27)
 
 
