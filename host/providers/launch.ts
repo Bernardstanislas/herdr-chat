@@ -26,6 +26,8 @@ export type LaunchTable = {
   unknown?: (option: string) => string;
 };
 
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
 export const KEEP: Rule = { take: 0 };
 export const KEEP1: Rule = { take: 1 };
 export const KEEP_MANY: Rule = { take: "many" };
@@ -42,9 +44,11 @@ export function readLaunch(table: LaunchTable, argv: string[]): Launch {
   const args: string[] = [];
   const words: string[] = [];
   const files: string[] = [];
+  let image: string | null = null;
   const word = (w: string) => {
-    if (table.atFiles && w.startsWith("@") && w.length > 1) files.push(w.slice(1));
-    else words.push(w);
+    if (!table.atFiles || !w.startsWith("@") || w.length < 2) return void words.push(w);
+    if (IMAGE.test(w)) image ??= w;
+    files.push(w.slice(1));
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -79,5 +83,6 @@ export function readLaunch(table: LaunchTable, argv: string[]): Launch {
     }
     while (i + 1 < argv.length && !argv[i + 1]!.startsWith("-")) args.push(argv[++i]!);
   }
+  if (image) return { chat: false, why: `${image} is an image: images aren't sent to a chat's first message yet` };
   return { chat: true, args, task: words.length ? words.join(" ") : null, files };
 }

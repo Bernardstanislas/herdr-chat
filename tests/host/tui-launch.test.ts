@@ -38,6 +38,7 @@ test("pi: model, thinking, system prompts, extensions and tools stay; @files and
     [["--continue"], /own session/],
     [["--plan", "do it"], /unknown option --plan/],
     [["--model"], /--model needs a value/],
+    [["@shot.PNG", "what is this"], /@shot\.PNG is an image: images aren't sent to a chat's first message yet/],
   ]);
 });
 
