@@ -821,8 +821,9 @@ else `~/.config`'s):
 
 - the adapter reads the arguments (a template's command alone: its words after the name are the core's task);
 - **a chat**: `params.env.PATH` becomes `<bin/as-chat>:<the run's PATH, else the host's>` and
-  `params.labels["herdr-chat.launched"] = "1"`. Nothing else changes: the core still runs the same name, still
-  parents it from `caller`, still pastes a template's body and task;
+  `params.labels["herdr-chat.launched"] = "1"`; an `argv[0]` given as a path (`/usr/local/bin/codex`) becomes
+  the bare name, so `bin/as-chat`'s runs. Nothing else changes: the core still parents it from `caller`, still
+  pastes a template's body and task;
 - **not a chat**: the params go through unchanged, and the response's `result.output` gains
   `herdr-chat: opened as a terminal: <why>\n` (`hc` prints `output`). That is an argv the adapter refuses, a run
   with `on` (another machine: chats run on this computer only), or an `@file` that isn't in the run's `cwd`.

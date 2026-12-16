@@ -60,6 +60,7 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     { argv: ["sh", "-c", "echo hi"], env: {}, labels: {} },
     { argv: ["pi", "go"], on: "m1", env: {}, labels: {} },
     { argv: ["pi", "@brief.md"], env: {}, labels: {} },
+    { argv: ["/usr/local/bin/codex", "-m", "gpt-5.5", "go"], env: {}, labels: {} },
   ];
   const lines = [...runs.map((p) => `node ${RPC} core ${q(JSON.stringify(p))}`), `node ${RPC} framed`,
     `node ${RPC} halfclose ${q(JSON.stringify({ argv: ["pi", "-p", "x"] }))}`];
@@ -86,6 +87,9 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     assert.deepEqual(sent[3].argv, ["reviewer", "the parser"]);
     // Unchanged: pi -p, a print template, pi-chat (already a chat), a plain program.
     // Also unchanged: a run on another machine, a launch whose @file isn't there (a chat would fail to start).
+    // An agent by its full path runs by its name, so bin/as-chat's codex is the one that starts.
+    assert.deepEqual(sent[9].argv, ["codex", "-m", "gpt-5.5", "go"]);
+    assert.ok(asChat(sent[9]));
     for (const i of [1, 4, 5, 6, 7, 8]) assert.deepEqual(sent[i], runs[i], `run ${i} goes through unchanged`);
 
     // What hc prints for each (the response's output): the reason for the two that stay terminals.
@@ -95,7 +99,7 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     assert.equal(result(4).output, "herdr-chat: opened as a terminal: -p is a print mode\n");
     assert.equal(result(7).output, "herdr-chat: opened as a terminal: it runs on m1; chats run on this computer only\n");
     assert.equal(result(8).output, `herdr-chat: opened as a terminal: no file @brief.md in ${h.cwd}\n`);
-    for (const i of [0, 2, 3, 5, 6]) assert.equal(result(i).output, "", `run ${i}: no note`);
+    for (const i of [0, 2, 3, 5, 6, 9]) assert.equal(result(i).output, "", `run ${i}: no note`);
     assert.equal(out[runs.length]!.trim(), "echoed", "after a framed hello, bytes pass both ways unchanged");
     // A client that sends its last line without a newline and closes its side (`echo … | hc connect`) gets its reply.
     assert.equal(JSON.parse(out[runs.length + 1]!).result.output, "herdr-chat: opened as a terminal: -p is a print mode\n");

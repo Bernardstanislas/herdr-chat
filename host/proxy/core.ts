@@ -70,7 +70,9 @@ export function decideRun(params: Params, templates: Templates, o: { asChat: str
   if (missing !== undefined) return { note: `herdr-chat: opened as a terminal: no file @${missing} in ${cwd}\n` };
   const env = params.env && typeof params.env === "object" ? (params.env as Record<string, string>) : {};
   const labels = params.labels && typeof params.labels === "object" ? (params.labels as Record<string, string>) : {};
-  return { rewrite: { ...params, env: { ...env, PATH: `${o.asChat}:${env.PATH ?? o.path}` }, labels: { ...labels, [LAUNCHED_LABEL]: "1" } } };
+  // An agent named by its path (`/…/bin/pi`) runs by its name (bin/as-chat/<agent>), first on the PATH.
+  const named = argv.length && !template ? { argv: [agent, ...argv.slice(1)] } : {};
+  return { rewrite: { ...params, ...named, env: { ...env, PATH: `${o.asChat}:${env.PATH ?? o.path}` }, labels: { ...labels, [LAUNCHED_LABEL]: "1" } } };
 }
 
 /** A JSON-RPC response with `note` added to its result's `output`. */
