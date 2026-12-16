@@ -135,4 +135,9 @@ A report that doesn't carry windows emits nothing, so the last report stays.
 1. `host/providers/<id>/`: the adapter (`ProviderAdapter`; an ACP agent: an `AcpProfile` of `acp/adapter.ts`), its `tools.ts` (ToolMap), a fake agent under `tests/fake-<id>/`, host tests.
 2. Register it in `host/providers/index.ts` (with `herdrApp` when Herdr names it differently), and its name and icon in `herdr-app/mods/chat/util.js` (`PROVIDER_NAMES`, `icons/providers/<id>.svg`).
 3. The launcher's entry (`herdr-app/mods/new-chat/main.js` `CHOICES`, and `HERDR_AGENTS` there and in chat-menu for Herdr's names of it), its `tuiSession` for Continue as chat (`host/providers/<id>/tui.ts`), its key name (`install/keys.ts`), its template in the sub-agents note and, if it reads one, its instruction file (`install/instructions.ts`), `PROVIDERS` in `install/app.sh`, and `updateArgv` in `herdr-app/mods/new-chat/update.js`.
-4. An agent that can't take a message mid-run says `capabilities.steer: false`: the host then holds every such message as a follow-up (protocol.md v3.2).
+4. Its `tuiLaunch` (`host/providers/<id>/launch.ts`): how an agent in a chat that runs `<agent> <args>` gets a chat.
+   A table for `readLaunch` (`host/providers/launch.ts`): each option is kept as a chat argument (with 0, 1 or
+   several values) or refused with a reason; its subcommands; whether `@path` words are files. Words left over are
+   the first message. An option the table lacks is refused: the launch stays a TUI and says so. An ACP agent with
+   no table reads its prompt only (`acp/launch.ts`).
+5. An agent that can't take a message mid-run says `capabilities.steer: false`: the host then holds every such message as a follow-up (protocol.md v3.2).

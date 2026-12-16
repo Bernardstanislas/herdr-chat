@@ -780,3 +780,105 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.13: chats an agent starts (no wire change)
+
+An agent in a chat that starts another agent, with `hc run` or with `herdr-app do tab.new|space.new|pane.split|terminal.open --argv …`,
+gets a chat, not a TUI ([research/subagent-spawn-as-chat.md](research/subagent-spawn-as-chat.md) §6). The chat
+protocol is unchanged. What's new is below.
+
+### `serve --task=<text>`
+
+The first message, sent once the agent is ready (`source: "external"`, like `hc send`). The terminal reports
+`working` from its first OSC 7501 status until that turn ends: `hc wait` right after `hc run` waits for the task,
+not for the host's start. A paste that comes meanwhile (a template's body and task) is sent as it is today.
+
+### `run --tui <agent> -- <argv>`
+
+`bin/herdr-chat-subagent --tui <agent> -- <the TUI's arguments after its name>` (`bin/as-chat/<agent>` runs this).
+The agent's adapter reads the arguments (`tuiLaunch`, providers.md): its chat arguments go after `--`, its words
+and `@file`s become `--task` (each file as a `<file name="<absolute path>">…</file>` block, then the words). An
+argv the adapter refuses fails the launch (exit 2): the core proxy asked the same question before it sent the run here.
+
+### The agent's environment
+
+When the host serves, it starts two proxies in `$TMPDIR/herdr-chat-<pid>/` (0700, removed on exit) and gives
+only its agent these variables. The host itself uses the real sockets. Windows has no proxies: nothing changes there.
+
+| Variable | Value |
+|---|---|
+| `HC_SOCKET`, `HC_TERMINAL_SOCKET` | `…/core.sock`, the core proxy (both: `hc` sends `$HC_TERMINAL_ID` as `caller` only when they agree) |
+| `HERDR_APP_HOME` | `…/app/`: a link to each entry of the real app home, and `herdr-app.sock`, the app proxy |
+
+A failed proxy is logged and leaves that variable as it was.
+
+### The core proxy
+
+It forwards every byte both ways. Until a `hello` with `framed: true` (and its reply), it reads each direction as
+JSON lines; after that, bytes. For a `terminal.run` whose program is an agent (`argv[0]`'s base name, the first
+word of `line`, or the first word of a template's `command`, from `$XDG_CONFIG_HOME/herdr-core/templates/<name>.md`,
+else `~/.config`'s):
+
+- the adapter reads the arguments (a template's command alone: its words after the name are the core's task);
+- **a chat**: `params.env.PATH` becomes `<bin/as-chat>:<the run's PATH, else the host's>` and
+  `params.labels["herdr-chat.launched"] = "1"`. Nothing else changes: the core still runs the same name, still
+  parents it from `caller`, still pastes a template's body and task;
+- **not a chat**: the params go through unchanged, and the response's `result.output` gains
+  `herdr-chat: opened as a terminal: <why>\n` (`hc` prints `output`).
+
+A template whose command is `herdr-chat-subagent` (`pi-chat` …) goes through. A sub-agent chat's host takes
+`bin/as-chat` off its own `PATH` before it starts its agent.
+
+### The app proxy
+
+For `tab.new`, `space.new`, `pane.split` and `terminal.open` with `args.argv` naming an agent, and arguments its
+adapter reads as a chat, it opens the chat mod instead, with New chat's props plus the launch:
+
+| Props | Value |
+|---|---|
+| `chat`, `provider`, `cwd` | a fresh `c-<8 hex>`, the agent, `args.folder` or the host's folder |
+| `args` | the chat arguments (`tuiLaunch`), when any |
+| `task` | the first message: the argv's words and `@file`s, then `args.task`, when any |
+
+- `tab.new` → `tab.new` with `mod: "chat", props` (its `name`, `space`, `focus` kept);
+- `pane.split` → `pane.split` with `mod: "chat", props` (its `direction`, `pane` kept);
+- `terminal.open` → `pane.split` for `place: "right"|"down"`, else `tab.new`;
+- `space.new` → `space.new` (no argv), `tab.new` with the chat in that space, then `tab.close` of the space's first tab (its shell).
+
+The reply is the app's, without its `terminal`, plus `chat: <id>` and `terminal: <address>`: the chat's host,
+found with `terminal.list` (`herdr-chat.chat=<id>`) within 10 s; else `"herdr-chat": "the chat's host hasn't
+started yet: …"`. Refused (an argv the adapter doesn't read, another `machine`): the command goes to the app
+unchanged, and the reply gains `"herdr-chat": "opened as a terminal: <why>"`. Any other command passes through.
+A chat opened this way has no parent, as a TUI tab has none.
+
+### Mod props `args`, `task`
+
+The chat mod passes them to the host it starts (`connection.js` `ensureHost`): `args` after `--`, after the
+config's; `task` as `--task=<text>`, only on the chat's first start (no registry entry yet). A restart doesn't
+send the task again.
+
+### A dialog on the terminal
+
+While a dialog is open (status `blocked`), the transcript prints it once:
+
+```
+? Allow dangerous command?
+rm -rf build
+1. Allow
+2. Block
+(a number or a choice; Esc cancels)
+```
+
+A confirm lists `1. Yes`, `2. No`; an input or editor prints `(type the answer; Esc cancels)`. A questions dialog
+prints `? <title> (1/2)`, the question and its options; each answer prints the next question, and the last sends
+them all.
+
+Until the dialog closes, typed input (`hc send`, a paste and Enter) answers it instead of becoming a message:
+
+- a number, or an option's label (any case), picks it; `y`/`n` (or `yes`/`no`) answer a confirm;
+- an input or editor takes the text as it is; a question with `allowOther` takes free text; a `multiSelect` one
+  takes several, with commas (`1, prod`);
+- the arrow keys (`hc keys <t> down`) move a selection, printed as `> 2. Block`, and Enter alone picks it;
+- anything else prints `! Not one of the choices: …` and waits; Esc cancels the dialog, as in the chat.
+
+The answer goes through `dialog_answer`'s checks.

@@ -91,6 +91,27 @@ sub-agent's chat: the session is its parent's to drive. A sub-agent chat's
 tab isn't an agent to Herdr (not in `cmd-]`, the dots or Herdr's toasts);
 the row under the parent is.
 
+### Agents a chat's agent starts
+
+An agent in a chat starts other agents the way it always does: `hc run … pi --model …`, or
+`herdr-app do space.new --argv '["claude"]'`. Each opens as a chat (`host/proxy/`, protocol.md v3.13):
+
+- **The host gives its agent two proxies**, and nothing else changes. `HC_SOCKET` is the **core proxy**:
+  a `terminal.run` whose program is an agent gets `bin/as-chat` first on that run's `PATH`, so the same name
+  starts `herdr-chat-subagent --tui <agent>`. `HERDR_APP_HOME` is a folder of links to the real app home whose
+  socket is the **app proxy**: an agent's tab, split or space becomes a chat tab.
+- **Each adapter reads its TUI's arguments** (`tuiLaunch`): the model and the like are the chat's arguments,
+  the prompt and `@file`s its first message. One it can't read (a print mode, a subcommand) stays a terminal,
+  and the parent's output says why.
+- **The parent controls it the Herdr way.** The launch task keeps the terminal `working` until it ends, so
+  `hc wait` waits for it. A question the chat asks is printed with numbered choices, and `hc send 2` or
+  `hc keys … down enter` answers it.
+- **Nothing outside the chat changes.** The person's terminals and New chat start TUIs as before; the
+  proxies are only in the chat's agent's environment, and the host uses the real sockets. A client that
+  ignores `HC_SOCKET` opens a TUI. Windows has no proxies.
+
+Nesting needs nothing more: a sub-agent chat's host gives its own agent the same proxies.
+
 ## Continue as chat
 
 `chat-menu` offers **Continue as chat** on an agent's TUI (Herdr reports the
