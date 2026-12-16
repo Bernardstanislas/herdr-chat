@@ -6,13 +6,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { ROOT, startHost, idle, type Host } from "./harness.ts";
+import { HOST_ENTRY, ROOT, startHost, idle, type Host } from "./harness.ts";
 
 const WIN = process.platform === "win32";
 const RPC = join(ROOT, "tests", "fake-core", "rpc.mjs");
-const AS_CHAT = join(ROOT, "bin", "as-chat");
+// The bin/as-chat beside the host under test (a clone's, or a release's with npm run test:built).
+const AS_CHAT = join(dirname(HOST_ENTRY), "..", "bin", "as-chat");
 
 async function fakeHerdr() {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "hcp-")));
