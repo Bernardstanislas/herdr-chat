@@ -99,7 +99,9 @@ An agent in a chat starts other agents the way it always does: `hc run … pi --
 - **The host gives its agent two proxies**, and nothing else changes. `HC_SOCKET` is the **core proxy**:
   a `terminal.run` whose program is an agent gets `bin/as-chat` first on that run's `PATH`, so the same name
   starts `herdr-chat-subagent --tui <agent>`. `HERDR_APP_HOME` is a folder of links to the real app home whose
-  socket is the **app proxy**: an agent's tab, split or space becomes a chat tab.
+  socket is the **app proxy**: an agent's tab, split or space becomes a chat tab. The proxy starts that
+  chat's host itself, then opens the chat, which attaches: Herdr runs a mod's view only once its tab shows, and
+  a parent's tab usually opens in the background.
 - **Each adapter reads its TUI's arguments** (`tuiLaunch`): the model and the like are the chat's arguments,
   the prompt and `@file`s its first message. One it can't read (a print mode, a subcommand) stays a terminal,
   and the parent's output says why.

@@ -2,21 +2,41 @@
 // (`{"do", "args"}` lines). It logs every request as a JSON line ({via: "core"|"app", ...}) and answers like them.
 //   node tests/fake-core/core.mjs --core <path> --app <path> --log <file>
 import { createServer } from "node:net";
-import { appendFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const arg = (f) => process.argv[process.argv.indexOf(f) + 1];
 const log = arg("--log");
-let n = 0;
-const terminals = [];
+let n = 0; // tabs and the app's shells
+let runs = 0; // terminal.run: t1, t2, …
+const finished = new Set();
+
+// A chat host's run (`… serve --chat <id> … --state-dir <dir> …`): the host registers at once, as a real one does
+// when it listens. One whose folder doesn't exist ends at once, as a real spawn there fails.
+function startHost(address, params) {
+  const argv = Array.isArray(params.argv) ? params.argv : [];
+  const i = argv.indexOf("serve");
+  if (i < 0) return;
+  if (!existsSync(params.cwd)) return void finished.add(address);
+  const flag = (f) => argv[argv.indexOf(f, i) + 1];
+  mkdirSync(join(flag("--state-dir"), "chats"), { recursive: true });
+  writeFileSync(join(flag("--state-dir"), "chats", `${flag("--chat")}.json`), JSON.stringify({ v: 1, chat: flag("--chat"), pid: process.pid, port: 1, token: "x" }));
+}
 
 function core(req) {
   switch (req.method) {
     case "hello":
       return { framed: true, features: ["framed"] };
-    case "terminal.run":
-      return { address: `t${++n}`, state: "live", argv: req.params.argv, labels: req.params.labels, output: "" };
-    case "terminal.list":
-      return { terminals: terminals.filter((t) => Object.entries(req.params?.labels ?? {}).every(([k, v]) => t.labels[k] === v)) };
+    case "terminal.run": {
+      const address = `t${++runs}`;
+      startHost(address, req.params);
+      return { address, state: "live", argv: req.params.argv, labels: req.params.labels, output: "" };
+    }
+    case "terminal.get":
+      return { address: req.params.terminal, state: finished.has(req.params.terminal) ? "finished" : "live" };
+    case "terminal.kill":
+      finished.add(req.params.terminal);
+      return { address: req.params.terminal, state: "finished" };
     default:
       return {};
   }
@@ -24,15 +44,14 @@ function core(req) {
 
 function appDo(req) {
   const a = req.args ?? {};
-  // A chat tab: its host starts and labels its terminal (what the chat mod does), seen by terminal.list.
   const props = a.props ?? null;
-  if (props?.chat) terminals.push({ address: `t${++n}`, state: "live", labels: { "herdr-chat.chat": props.chat } });
+  if (a.space === "sp-gone") return { error: "no such space: sp-gone" };
   switch (req.do) {
     case "space.new":
-      return { space: "sp1", tab: "tb-shell", terminal: `t${++n}` };
+      return { space: "sp1", tab: "tb-shell", terminal: `shell${++n}` };
     case "tab.new":
     case "pane.split":
-      return { space: a.space ?? "sp0", tab: `tb${++n}`, ...(props ? {} : { terminal: `t${++n}` }) };
+      return { space: a.space ?? "sp0", tab: `tb${++n}`, ...(props ? {} : { terminal: `shell${++n}` }) };
     case "tab.close":
       return { ok: true };
     default:

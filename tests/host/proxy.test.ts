@@ -98,41 +98,55 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
   }
 });
 
-test("the app proxy: tab.new and space.new with an agent's argv open a chat tab (the chat's props, its task) and reply with its chat and terminal; a refused one says why; other commands pass", { skip: WIN && "no proxies on Windows" }, async () => {
+test("the app proxy: an agent's tab, space or split starts the chat's host (its task, its args), then opens the chat attached to it, and replies with the chat and that host; a host that can't start, or a tab that can't open, opens nothing; a refused one says why; other commands pass", { skip: WIN && "no proxies on Windows" }, async () => {
   const herdr = await fakeHerdr();
+  // What install wrote and the person's settings: the host, node, the agent's command, args and env.
+  writeFileSync(join(herdr.app, "mods", "chat", "config.json"), JSON.stringify({ host: "/opt/hc/bin/herdr-chat-host", node: "/opt/node", pi: "/bin/pi" }));
+  mkdirSync(join(herdr.app, "data", "herdr-chat"), { recursive: true });
+  writeFileSync(join(herdr.app, "data", "herdr-chat", "settings.json"), JSON.stringify({ pi: { args: ["--offline"], env: { K: "v" } } }));
+  const wt = join(herdr.dir, "wt");
+  mkdirSync(wt);
   const cmds = [
     { do: "tab.new", args: { argv: ["pi", "--model", "x/y", "fix it"], task: "and test it", name: "fixer", focus: false } },
-    { do: "space.new", args: { argv: ["claude", "--effort", "high"], folder: "/tmp/wt", name: "worktree" } },
+    { do: "space.new", args: { argv: ["claude", "--effort", "high"], folder: wt, name: "worktree" } },
     { do: "tab.new", args: { argv: ["codex", "exec", "x"] } },
     { do: "status", args: null },
+    { do: "tab.new", args: { argv: ["pi"], folder: join(herdr.dir, "gone") } },
+    { do: "tab.new", args: { argv: ["pi"], space: "sp-gone" } },
   ];
   const lines = cmds.map((c) => `node ${RPC} app ${q(JSON.stringify(c))}`);
   const h = await startHost({ name: "app-proxy", scenario: execs(lines), env: herdr.env, speed: 1 });
   try {
     await turn(h, lines.length);
     const sent = herdr.requests().filter((r) => r.via === "app");
+    const hosts = herdr.requests().filter((r) => r.method === "terminal.run").map((r) => r.params);
+    const killed = herdr.requests().filter((r) => r.method === "terminal.kill").map((r) => r.params.terminal);
     const replies = outputs(h).map((o) => JSON.parse(o));
+    const state = join(herdr.app, "data", "herdr-chat");
 
-    // tab.new → the chat mod in a tab, with New chat's props plus the agent's chat args and the first message.
+    // tab.new: first the chat's host, as the chat mod starts one, with the launch's task and chat arguments after
+    // the person's; then the tab, with New chat's props, its name and focus kept.
+    const chat = replies[0].chat;
+    assert.match(chat, /^c-[0-9a-f]{8}$/);
+    assert.deepEqual(hosts[0], {
+      argv: ["/usr/bin/env", "K=v", "HERDR_CHAT_NODE=/opt/node", "/opt/hc/bin/herdr-chat-host", "serve", "--chat", chat, "--cwd", h.cwd, "--state-dir", state, "--app-home", herdr.app,
+        "--provider", "pi", "--task=fix it\n\nand test it", "--pi", "/bin/pi", "--", "--offline", "--model", "x/y"],
+      cwd: h.cwd, keep: true, no_parent: true, labels: { "herdr-chat.chat": chat, "herdr-chat.role": "host" },
+    });
     const tab = sent[0];
-    assert.equal(tab.do, "tab.new");
-    assert.equal(tab.args.mod, "chat");
-    assert.equal(tab.args.argv, undefined);
-    assert.equal(tab.args.name, "fixer");
-    assert.equal(tab.args.focus, false);
-    assert.match(tab.args.props.chat, /^c-[0-9a-f]{8}$/);
-    assert.deepEqual({ ...tab.args.props, chat: "-" }, { chat: "-", provider: "pi", cwd: h.cwd, args: ["--model", "x/y"], task: "fix it\n\nand test it" });
-    assert.equal(replies[0].chat, tab.args.props.chat);
-    assert.match(replies[0].terminal, /^t\d+$/, "the chat host's terminal, for hc wait");
+    assert.deepEqual(tab, { via: "app", do: "tab.new", args: { name: "fixer", focus: false, mod: "chat", props: { chat, provider: "pi", cwd: h.cwd } } });
+    assert.equal(replies[0].terminal, "t1", "the host's terminal, for hc wait");
 
-    // space.new → the space, the chat's tab in it, then its shell tab closed.
+    // space.new → its host, the space, the chat's tab in it, then its shell tab closed.
     assert.deepEqual(sent.slice(1, 4).map((r) => r.do), ["space.new", "tab.new", "tab.close"]);
-    assert.deepEqual(sent[1].args, { folder: "/tmp/wt", name: "worktree" });
-    assert.equal(sent[2].args.space, "sp1");
-    assert.deepEqual({ ...sent[2].args.props, chat: "-" }, { chat: "-", provider: "claude", cwd: "/tmp/wt", args: ["--effort", "high"] });
+    assert.deepEqual(sent[1].args, { folder: wt, name: "worktree" });
+    assert.deepEqual(sent[2].args, { name: "claude", space: "sp1", mod: "chat", props: { chat: replies[1].chat, provider: "claude", cwd: wt } });
     assert.deepEqual(sent[3].args, { id: "tb-shell", confirmed: true });
+    assert.equal(hosts[1].cwd, wt);
+    assert.ok(!hosts[1].argv.some((a: string) => a.startsWith("--task")), "no words: no task");
+    assert.deepEqual(hosts[1].argv.slice(-3), ["--", "--effort", "high"]);
     assert.equal(replies[1].space, "sp1");
-    assert.equal(replies[1].chat, sent[2].args.props.chat);
+    assert.equal(replies[1].terminal, "t2");
 
     // codex exec: the app gets it unchanged; the reply says why it's a terminal.
     assert.deepEqual(sent[4], { via: "app", ...cmds[2] });
@@ -140,6 +154,14 @@ test("the app proxy: tab.new and space.new with an agent's argv open a chat tab 
     // Anything else: through, unchanged.
     assert.deepEqual(sent[5], { via: "app", ...cmds[3] });
     assert.deepEqual(replies[3], { echo: cmds[3] });
+
+    // A host that ends before it registers (a folder that doesn't exist): no tab, an error, the host ended.
+    assert.match(replies[4].error, /^herdr-chat: the chat's host didn't start \(its log: .*\.log\)$/);
+    assert.equal(hosts[2].cwd, join(herdr.dir, "gone"));
+    // A tab the app can't open: the app's error, and the host it started ended (no chat would ever show it).
+    assert.equal(replies[5].error, "no such space: sp-gone");
+    assert.deepEqual(killed, ["t3", "t4"]);
+    assert.equal(sent.length, 7, "no tab for the host that didn't start");
   } finally {
     await h.stop();
     herdr.proc.kill();

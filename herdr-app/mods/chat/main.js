@@ -150,8 +150,6 @@ export default class HerdrChat extends View {
       hostEnv: p.hostEnv ?? null,
       // Continue as chat on a top-level Pi TUI (new-chat's continueInPlace): its pid, model and thinking.
       handOver: p.afterPid ? { pid: p.afterPid, model: p.model ?? null, thinking: p.thinking ?? null } : null,
-      // An agent a chat's agent opened with herdr-app (host/proxy/app.ts): its chat arguments and first message.
-      launch: Array.isArray(p.args) || typeof p.task === "string" ? { args: Array.isArray(p.args) ? p.args.map(String) : [], task: typeof p.task === "string" ? p.task : null } : null,
       attachOnly: Boolean(this.sub),
       place: () => this.findPlace(),
       onRecord: (rec, cx) => this.onRecord(rec, cx),

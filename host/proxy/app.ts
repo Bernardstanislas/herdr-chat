@@ -1,13 +1,16 @@
 // The app proxy: the Herdr app home a chat's agent gets as HERDR_APP_HOME. A folder of links to the real home's
 // entries, whose herdr-app.sock is this proxy. `space.new`, `tab.new`, `pane.split` and `terminal.open` with an
-// agent's argv open a chat instead (the chat mod, as New chat opens one); the reply gains the chat's id and its
-// host's terminal. Anything else goes to the app unchanged.
+// agent's argv open a chat instead: the proxy starts the chat's host (as the chat mod would), then opens the chat
+// mod, as New chat opens one, which attaches to it. The reply gains the chat's id and its host's terminal.
+// Anything else goes to the app unchanged.
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { agentOf, tuiLaunch } from "../providers/index.ts";
 import { composeTask } from "../subagent.ts";
+import { readRegistry } from "../registry.ts";
+import { readChatConfig, type ChatConfig } from "../settings.ts";
 
 type Json = Record<string, unknown>;
 export const APP_SOCKET = "herdr-app.sock";
@@ -16,12 +19,15 @@ const OPENS = ["tab.new", "space.new", "pane.split", "terminal.open"];
 /** One app command, as the proxy sends it on. */
 export type AppCommand = { do: string; args: Json };
 
+/** The chat's host, as the proxy starts it: its chat arguments and first message come from the launch. */
+export type HostLaunch = { chat: string; provider: string; cwd: string; args: string[]; task: string | null };
+
 /**
- * Pure: a command that opens an agent, as the commands that open it as a chat (`chat` the new chat's props), or
- * why it stays a terminal (`refused`), or null: not one.
+ * Pure: a command that opens an agent, as its chat's host and the app commands that open its chat, or why it stays
+ * a terminal (`refused`), or null: not one.
  */
 export function planOpen(req: Json, o: { cwd: string; chat: string; read: (path: string) => string }):
-  | { steps: AppCommand[]; chat: string; closeFirstTab: boolean }
+  | { host: HostLaunch; steps: AppCommand[]; chat: string; closeFirstTab: boolean }
   | { refused: string }
   | null {
   const verb = typeof req.do === "string" ? req.do : "";
@@ -35,22 +41,48 @@ export function planOpen(req: Json, o: { cwd: string; chat: string; read: (path:
   if (!launch.chat) return { refused: launch.why };
   const cwd = typeof args.folder === "string" && args.folder ? args.folder : o.cwd;
   const text = [composeTask(launch.task, launch.files, cwd, o.read), typeof args.task === "string" && args.task ? args.task : null].filter(Boolean).join("\n\n");
-  const props: Json = { chat: o.chat, provider, cwd, ...(launch.args.length ? { args: launch.args } : {}), ...(text ? { task: text } : {}) };
+  const host: HostLaunch = { chat: o.chat, provider, cwd, args: launch.args, task: text || null };
+  // New chat's props: the chat attaches to the host the proxy started.
+  const props: Json = { chat: o.chat, provider, cwd };
   const chatTab = (extra: Json): AppCommand => ({ do: "tab.new", args: { name: provider, ...extra, mod: "chat", props } });
   const pick = (keys: string[]) => Object.fromEntries(keys.filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
+  const plan = (steps: AppCommand[], closeFirstTab = false) => ({ host, chat: o.chat, closeFirstTab, steps });
   switch (verb) {
     case "tab.new":
-      return { chat: o.chat, closeFirstTab: false, steps: [chatTab(pick(["name", "space", "focus"]))] };
+      return plan([chatTab(pick(["name", "space", "focus"]))]);
     case "pane.split":
-      return { chat: o.chat, closeFirstTab: false, steps: [{ do: "pane.split", args: { ...pick(["direction", "pane"]), mod: "chat", props } }] };
+      return plan([{ do: "pane.split", args: { ...pick(["direction", "pane"]), mod: "chat", props } }]);
     case "terminal.open":
       return args.place === "right" || args.place === "down"
-        ? { chat: o.chat, closeFirstTab: false, steps: [{ do: "pane.split", args: { direction: args.place, mod: "chat", props } }] }
-        : { chat: o.chat, closeFirstTab: false, steps: [chatTab(pick(["name"]))] };
+        ? plan([{ do: "pane.split", args: { direction: args.place, mod: "chat", props } }])
+        : plan([chatTab(pick(["name"]))]);
     default:
       // The space, then the chat's tab in it (its space from the first reply), then the space's shell tab closes.
-      return { chat: o.chat, closeFirstTab: true, steps: [{ do: "space.new", args: pick(["name", "folder", "tab", "focus"]) }, chatTab(pick(["focus"]))] };
+      return plan([{ do: "space.new", args: pick(["name", "folder", "tab", "focus"]) }, chatTab(pick(["focus"]))], true);
   }
+}
+
+/** Where the chat mod and its hosts keep their state (the registry, logs): in the real app home. */
+export const stateDirOf = (appHome: string) => join(appHome, "data", "herdr-chat");
+
+/**
+ * Pure: herdr-core's `terminal.run` params for the chat's host, as the chat mod's `ensureHost` starts one
+ * (herdr-app/mods/chat/connection.js): no name, kept, no parent, the chat's labels and no herdr.* ones (the chat
+ * adds the host's hidden pane, then labels it). Null: the install names no host.
+ */
+export function hostRun(h: HostLaunch, config: ChatConfig, appHome: string): Json | null {
+  if (!config.host) return null;
+  const agent = config.agent(h.provider);
+  const env = { ...agent.env, ...(config.node ? { HERDR_CHAT_NODE: config.node } : {}) };
+  const after = [...agent.args, ...h.args];
+  const argv = [
+    "/usr/bin/env", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), config.host,
+    "serve", "--chat", h.chat, "--cwd", h.cwd, "--state-dir", stateDirOf(appHome), "--app-home", appHome, "--provider", h.provider,
+    ...(h.task ? [`--task=${h.task}`] : []),
+    ...(agent.command ? [`--${h.provider}`, agent.command] : []),
+    ...(after.length ? ["--", ...after] : []),
+  ];
+  return { argv, cwd: h.cwd, keep: true, no_parent: true, labels: { "herdr-chat.chat": h.chat, "herdr-chat.role": "host" } };
 }
 
 /** One request on its own connection to a socket: one JSON line out, one back. */
@@ -79,16 +111,23 @@ export function request(path: string, msg: Json, timeoutMs = 10_000): Promise<Js
   });
 }
 
-/** The chat's host terminal (labelled `herdr-chat.chat=<id>`) from herdr-core, waiting up to `withinMs`. */
-export async function chatTerminal(core: string, chat: string, withinMs: number): Promise<string | null> {
-  for (const end = Date.now() + withinMs; ; await new Promise((r) => setTimeout(r, 200))) {
-    try {
-      const r = await request(core, { jsonrpc: "2.0", id: 1, method: "terminal.list", params: { all: false, labels: { "herdr-chat.chat": chat } } }, 5000);
-      const list = ((r.result as Json | undefined)?.terminals ?? []) as Json[];
-      const t = list.find((x) => (x.labels as Json | undefined)?.["herdr-chat.chat"] === chat && x.state === "live");
-      if (t && typeof t.address === "string") return t.address;
-    } catch {}
-    if (Date.now() >= end) return null;
+/** One JSON-RPC call to herdr-core: its result, or throws its error. */
+async function rpc(core: string, method: string, params: Json): Promise<Json> {
+  const r = await request(core, { jsonrpc: "2.0", id: 1, method, params });
+  if (r.error) throw new Error(`${method}: ${JSON.stringify(r.error)}`);
+  return (r.result ?? {}) as Json;
+}
+
+/**
+ * Whether the chat's host registered (its registry entry has a port) within `withinMs`. It writes the entry as soon
+ * as it listens, before its agent starts, so the chat that opens next attaches to it instead of starting another.
+ * A host whose terminal ended first never will.
+ */
+export async function registered(core: string, terminal: string, stateDir: string, chat: string, withinMs: number): Promise<boolean> {
+  for (const end = Date.now() + withinMs; ; await new Promise((r) => setTimeout(r, 100))) {
+    if (readRegistry(stateDir, chat)?.port) return true;
+    const t = await rpc(core, "terminal.get", { terminal }).catch(() => null);
+    if (Date.now() >= end || (t && t.state !== "live")) return false;
   }
 }
 
@@ -99,7 +138,7 @@ export function linkHome(dir: string, real: string): void {
   for (const name of readdirSync(real)) if (name !== APP_SOCKET) symlinkSync(join(real, name), join(dir, name));
 }
 
-export async function startAppProxy(o: { dir: string; real: string; core: string | null; cwd: string; read: (p: string) => string; terminalWaitMs?: number; log: (m: string) => void }): Promise<Server> {
+export async function startAppProxy(o: { dir: string; real: string; core: string | null; cwd: string; read: (p: string) => string; registerWaitMs?: number; log: (m: string) => void }): Promise<Server> {
   linkHome(o.dir, o.real);
   const app = join(o.real, APP_SOCKET);
   const open = async (req: Json): Promise<Json | null> => {
@@ -109,20 +148,35 @@ export async function startAppProxy(o: { dir: string; real: string; core: string
       o.log(`app proxy: ${String(req.do)} stays a terminal: ${plan.refused}`);
       return { ...(await request(app, req)), "herdr-chat": `opened as a terminal: ${plan.refused}` };
     }
+    // The host first: a mod pane's view (which would start it) runs only once its tab shows, and a parent's tab
+    // usually opens in the background.
+    const params = hostRun(plan.host, readChatConfig(o.real), o.real);
+    if (!o.core || !params) return { error: `herdr-chat: can't start the chat's host: ${o.core ? "mods/chat/config.json has no \"host\"" : "no herdr-core socket"}` };
+    const core = o.core;
     o.log(`app proxy: ${String(req.do)} opens chat ${plan.chat}`);
+    const terminal = String((await rpc(core, "terminal.run", params)).address ?? "");
+    // No chat to show it: the host goes (sweepOrphans would end it in a minute anyway).
+    const endHost = (why: string) => {
+      o.log(`app proxy: chat ${plan.chat}: ${why}: ending its host ${terminal}`);
+      return rpc(core, "terminal.kill", { terminal }).catch(() => {});
+    };
+    if (!(await registered(core, terminal, stateDirOf(o.real), plan.chat, o.registerWaitMs ?? 10_000))) {
+      const why = `the chat's host didn't start (its log: ${join(stateDirOf(o.real), "logs", `${plan.chat}.log`)})`;
+      await endHost(why);
+      return { error: `herdr-chat: ${why}` };
+    }
     let reply: Json = {};
     let firstTab: unknown = null;
     for (const step of plan.steps) {
       const args = step.do === "tab.new" && reply.space ? { ...step.args, space: reply.space } : step.args;
       const r = await request(app, { do: step.do, args });
-      if (r.error) return r;
+      if (r.error) return (await endHost(`${step.do} failed`), r);
       if (step.do === "space.new") firstTab = r.tab;
       reply = { ...reply, ...r };
     }
     if (plan.closeFirstTab && firstTab) await request(app, { do: "tab.close", args: { id: firstTab, confirmed: true } }).catch(() => {});
-    const terminal = o.core ? await chatTerminal(o.core, plan.chat, o.terminalWaitMs ?? 10_000) : null;
     const { terminal: _shell, ...rest } = reply;
-    return { ...rest, chat: plan.chat, ...(terminal ? { terminal } : { "herdr-chat": `the chat's host hasn't started yet: hc ls --label herdr-chat.chat=${plan.chat}` }) };
+    return { ...rest, chat: plan.chat, terminal };
   };
   const server = createServer((client: Socket) => {
     let buf = Buffer.alloc(0) as Buffer;

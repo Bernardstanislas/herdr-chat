@@ -184,10 +184,13 @@ Each chat host gives its agent two private sockets, and nothing else changes:
   through unchanged and the result's `output` says why (`herdr-chat: opened as a terminal: -p is a
   print mode`).
 - `HERDR_APP_HOME` → a folder of links to the real home with the host's **app proxy** as its socket.
-  `space.new`, `tab.new`, `pane.split` and `terminal.open` with an agent's `argv` become the same
-  command with the chat mod (`mod: "chat"`, props `{chat, provider, cwd, args, task}`), the way New
-  chat opens one; `space.new` opens the space, then the chat tab, and closes the shell tab. The reply
-  gains the chat host's `terminal` once it runs, so the caller can `hc wait` on it.
+  `space.new`, `tab.new`, `pane.split` and `terminal.open` with an agent's `argv` start that chat's
+  host (`terminal.run`, as the chat mod starts one, with the chat arguments and `--task`), wait for it
+  to register, then become the same command with the chat mod (`mod: "chat"`, props `{chat, provider,
+  cwd}`), the way New chat opens one; `space.new` opens the space, then the chat tab, and closes the
+  shell tab. The proxy starts the host because Herdr runs a mod pane's view only once its tab shows: a
+  background tab's chat would start nothing until the person opened it. The reply gains the host's
+  `terminal`, so the caller can `hc wait` on it.
 
 Each adapter translates its own TUI's arguments (`host/providers/<agent>/tuiargs.ts`, on the
 `Factory`): model, thinking, the prompt and `@file`s become the agent's chat arguments and the

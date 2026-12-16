@@ -832,30 +832,33 @@ A template whose command is `herdr-chat-subagent` (`pi-chat` …) goes through. 
 ### The app proxy
 
 For `tab.new`, `space.new`, `pane.split` and `terminal.open` with `args.argv` naming an agent, and arguments its
-adapter reads as a chat, it opens the chat mod instead, with New chat's props plus the launch:
+adapter reads as a chat, it opens a chat instead, in two parts:
 
-| Props | Value |
-|---|---|
-| `chat`, `provider`, `cwd` | a fresh `c-<8 hex>`, the agent, `args.folder` or the host's folder |
-| `args` | the chat arguments (`tuiLaunch`), when any |
-| `task` | the first message: the argv's words and `@file`s, then `args.task`, when any |
+1. **The chat's host**, on herdr-core, as the chat mod's `ensureHost` starts one: `terminal.run` with `argv`
+   `["/usr/bin/env", <the agent's env and HERDR_CHAT_NODE as NAME=value>, <config host>, "serve", "--chat", <id>,
+   "--cwd", <cwd>, "--state-dir", <app home>/data/herdr-chat, "--app-home", <app home>, "--provider", <agent>,
+   "--task=<text>"?, "--<agent>", <its command>?, "--", <config args>, <launch args>]`, `cwd`, `keep: true`,
+   `no_parent: true`, `labels: {"herdr-chat.chat": <id>, "herdr-chat.role": "host"}`. The app home is the real
+   one, the settings are the install's and the person's (`host/settings.ts`). The id is a fresh `c-<8 hex>`, the
+   cwd `args.folder` or the host's folder; the launch args are the chat arguments (`tuiLaunch`); the task is the
+   argv's words and `@file`s, then `args.task`. The proxy waits (up to 10 s) for the chat's registry entry to
+   have a `port`: the host writes it as soon as it listens, before its agent starts.
+2. **The chat**, with New chat's props `{chat, provider, cwd}`. It finds the registry and attaches; it never
+   starts a second host. (Herdr runs a mod pane's view only once its tab shows: a chat opened in a background tab
+   attaches when the person opens it, and its host has been working meanwhile.)
+   - `tab.new` → `tab.new` with `mod: "chat", props` (its `name`, `space`, `focus` kept);
+   - `pane.split` → `pane.split` with `mod: "chat", props` (its `direction`, `pane` kept);
+   - `terminal.open` → `pane.split` for `place: "right"|"down"`, else `tab.new`;
+   - `space.new` → `space.new` (no argv), `tab.new` with the chat in that space, then `tab.close` of the space's
+     first tab (its shell).
 
-- `tab.new` → `tab.new` with `mod: "chat", props` (its `name`, `space`, `focus` kept);
-- `pane.split` → `pane.split` with `mod: "chat", props` (its `direction`, `pane` kept);
-- `terminal.open` → `pane.split` for `place: "right"|"down"`, else `tab.new`;
-- `space.new` → `space.new` (no argv), `tab.new` with the chat in that space, then `tab.close` of the space's first tab (its shell).
-
-The reply is the app's, without its `terminal`, plus `chat: <id>` and `terminal: <address>`: the chat's host,
-found with `terminal.list` (`herdr-chat.chat=<id>`) within 10 s; else `"herdr-chat": "the chat's host hasn't
-started yet: …"`. Refused (an argv the adapter doesn't read, another `machine`): the command goes to the app
-unchanged, and the reply gains `"herdr-chat": "opened as a terminal: <why>"`. Any other command passes through.
-A chat opened this way has no parent, as a TUI tab has none.
-
-### Mod props `args`, `task`
-
-The chat mod passes them to the host it starts (`connection.js` `ensureHost`): `args` after `--`, after the
-config's; `task` as `--task=<text>`, only on the chat's first start (no registry entry yet). A restart doesn't
-send the task again.
+The reply is the app's, without its `terminal`, plus `chat: <id>` and `terminal: <address>`, the host's (for
+`hc wait`, `hc send`). A host that ends or doesn't register in time: `{"error": "herdr-chat: the chat's host didn't
+start (its log: …)"}`, and no tab opens. An app command that fails: the app's reply, and the host is ended. No
+config `host`, or no core socket: an error. Refused (an argv the adapter doesn't read, another `machine`): the
+command goes to the app unchanged, and the reply gains `"herdr-chat": "opened as a terminal: <why>"`. Any other
+command passes through. A chat opened this way has no parent, as a TUI tab has none. Reopened later, it is any
+chat: its host got the task once, and a restart starts the agent without it.
 
 ### A dialog on the terminal
 
