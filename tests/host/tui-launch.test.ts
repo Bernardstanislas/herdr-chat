@@ -56,11 +56,19 @@ test("claude: model, effort, permission mode and tool lists stay; the prompt is 
   ]);
 });
 
-test("codex: model, config overrides, features, sandbox and approvals stay; the prompt is the first message; images and subcommands stay TUIs", () => {
+test("codex: app-server ignores the TUI's options, so model, sandbox and approvals become -c keys; config overrides and features stay; the prompt is the first message; what has no chat form stays a TUI", () => {
   check("codex", [
     [["-m", "gpt-5.5", "-c", "model_reasoning_effort=\"high\"", "--enable", "web_search", "-s", "workspace-write", "-a", "on-request", "write the tests"],
-      { args: ["-m", "gpt-5.5", "-c", "model_reasoning_effort=\"high\"", "--enable", "web_search", "-s", "workspace-write", "-a", "on-request"], task: "write the tests" }],
-    [["--model=o3", "--search"], { args: ["--model=o3", "--search"] }],
+      { args: ["-c", 'model="gpt-5.5"', "-c", "model_reasoning_effort=\"high\"", "--enable", "web_search", "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="on-request"'], task: "write the tests" }],
+    [["--model=o3", "--sandbox=read-only"], { args: ["-c", 'model="o3"', "-c", 'sandbox_mode="read-only"'] }],
+    [["--dangerously-bypass-approvals-and-sandbox", "go"], { args: ["-c", 'sandbox_mode="danger-full-access"', "-c", 'approval_policy="never"'], task: "go" }],
+    [["-a", "untrusted", "x"], /approval_policy untrusted: a chat takes on-request, never/],
+    [["-s", "everything"], /sandbox_mode everything/],
+    [["-p", "work", "x"], /profile/],
+    [["--oss"], /local provider/],
+    [["--search"], /--search/],
+    [["--add-dir", "/tmp"], /--add-dir/],
+    [["-m"], /-m needs a value/],
     [["-i", "shot.png", "what is this"], /-i attaches images/],
     [["exec", "run the tests"], /exec is a subcommand/],
     [["review"], /review is a subcommand/],

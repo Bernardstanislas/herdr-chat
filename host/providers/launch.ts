@@ -7,8 +7,11 @@ export type Launch =
   | { chat: true; args: string[]; task: string | null; files: string[] }
   | { chat: false; why: string };
 
-/** What one option does: kept as a chat argument with `take` values ("many": up to the next option), or refused. */
-export type Rule = { take: 0 | 1 | "many" } | { refuse: string };
+/**
+ * What one option does: kept as a chat argument with `take` values ("many": up to the next option), or refused.
+ * `to` turns the option and its value into the chat's arguments (a refusal: the value has no chat form).
+ */
+export type Rule = { take: 0 | 1 | "many"; to?: (value: string) => string[] | { refuse: string } } | { refuse: string };
 
 export type LaunchTable = {
   /** Options by every name they have (`-m`, `--model`). */
@@ -59,6 +62,14 @@ export function readLaunch(table: LaunchTable, argv: string[]): Launch {
     const rule = table.options[name] ?? table.prefixes?.find(([p]) => name.startsWith(p))?.[1];
     if (!rule) return { chat: false, why: table.unknown?.(name) ?? `unknown option ${name}` };
     if ("refuse" in rule) return { chat: false, why: rule.refuse };
+    if (rule.to) {
+      const value = eq > 0 ? a.slice(eq + 1) : rule.take === 1 ? argv[++i] : "";
+      if (value === undefined) return { chat: false, why: `${name} needs a value` };
+      const to = rule.to(value);
+      if (!Array.isArray(to)) return { chat: false, why: to.refuse };
+      args.push(...to);
+      continue;
+    }
     args.push(a);
     if (eq > 0 || rule.take === 0) continue;
     if (rule.take === 1) {
