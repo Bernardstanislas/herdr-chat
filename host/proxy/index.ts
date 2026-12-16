@@ -37,7 +37,7 @@ export async function startProxies(o: { appHome: string; cwd: string; log: (m: s
   if (core) {
     try {
       const path = join(dir, "core.sock");
-      (await startCoreProxy({ path, core, asChat: AS_CHAT, templates: coreTemplates(process.env, homedir()), hostPath: process.env.PATH ?? "", log: o.log })).unref();
+      (await startCoreProxy({ path, core, asChat: AS_CHAT, templates: coreTemplates(process.env, homedir()), hostPath: process.env.PATH ?? "", cwd: o.cwd, log: o.log })).unref();
       env.HC_SOCKET = env.HC_TERMINAL_SOCKET = path;
     } catch (e) {
       o.log(`core proxy: not started: ${e}`);

@@ -12,6 +12,7 @@
 //   (`herdr-chat.chat`) and no chat view takes it for an orphan
 //   (`herdr-chat.role=subagent`, never `host`).
 import { randomBytes } from "node:crypto";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Args } from "./args.ts";
 import { DEFAULT_PROVIDER, providerNames, tuiLaunch } from "./providers/index.ts";
@@ -41,6 +42,9 @@ export function appHomeOf(env: NodeJS.ProcessEnv, home: string): string {
 
 export const newChatId = (): string => `c-${randomBytes(4).toString("hex")}`;
 
+
+/** A path as a shell would read it: a leading `~` is the home folder. */
+export const expandHome = (path: string, home = homedir()): string => (path === "~" || path.startsWith("~/") ? home + path.slice(1) : path);
 
 /** A launch task with its `@file`s read into it, each as a `<file name="…">` block before the text. */
 export function composeTask(task: string | null, files: string[], cwd: string, read: (path: string) => string): string | null {

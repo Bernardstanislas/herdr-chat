@@ -4,8 +4,9 @@
 // bin/as-chat folder first on its PATH, so the same name starts a sub-agent chat. Otherwise the run goes through
 // unchanged and its result's `output` says why.
 import { createConnection, createServer, type Server, type Socket } from "node:net";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { expandHome } from "../subagent.ts";
 import { agentOf, tuiLaunch } from "../providers/index.ts";
 
 export const LAUNCHED_LABEL = "herdr-chat.launched";
@@ -48,7 +49,7 @@ export function coreTemplates(env: NodeJS.ProcessEnv, home: string): Templates {
  * Pure: a `terminal.run`'s params, read. The program is argv[0], else the first word of `line`. A template runs its
  * command alone: the words after its name are the task the core pastes, not the program's arguments.
  */
-export function decideRun(params: Params, templates: Templates, o: { asChat: string; path: string }): RunDecision {
+export function decideRun(params: Params, templates: Templates, o: { asChat: string; path: string; cwd: string; exists: (path: string) => boolean }): RunDecision {
   const argv = Array.isArray(params.argv) ? params.argv.map(String) : [];
   let words = argv.length ? argv : typeof params.line === "string" ? shellWords(params.line) : [];
   if (!words.length) return null;
@@ -63,6 +64,10 @@ export function decideRun(params: Params, templates: Templates, o: { asChat: str
   if (!agent) return null;
   const launch = tuiLaunch(agent, words.slice(1));
   if (!launch.chat) return { note: `herdr-chat: opened as a terminal: ${launch.why}\n` };
+  if (typeof params.on === "string" && params.on) return { note: `herdr-chat: opened as a terminal: it runs on ${params.on}; chats run on this computer only\n` };
+  const cwd = resolve(o.cwd, typeof params.cwd === "string" ? expandHome(params.cwd) : ".");
+  const missing = launch.files.find((f) => !o.exists(resolve(cwd, f)));
+  if (missing !== undefined) return { note: `herdr-chat: opened as a terminal: no file @${missing} in ${cwd}\n` };
   const env = params.env && typeof params.env === "object" ? (params.env as Record<string, string>) : {};
   const labels = params.labels && typeof params.labels === "object" ? (params.labels as Record<string, string>) : {};
   return { rewrite: { ...params, env: { ...env, PATH: `${o.asChat}:${env.PATH ?? o.path}` }, labels: { ...labels, [LAUNCHED_LABEL]: "1" } } };
@@ -103,7 +108,7 @@ function pipe(to: Socket, line: (s: string) => string, framed: () => boolean): (
  * Listens on `path` and forwards each connection to `core`. Client→core is read as JSON lines until a `hello`
  * with `framed: true`; core→client as lines until that hello's reply, after which both ways are bytes.
  */
-export function startCoreProxy(o: { path: string; core: string; asChat: string; templates: Templates; hostPath: string; log: (m: string) => void }): Promise<Server> {
+export function startCoreProxy(o: { path: string; core: string; asChat: string; templates: Templates; hostPath: string; cwd: string; log: (m: string) => void }): Promise<Server> {
   const server = createServer((client) => {
     const core = createConnection(o.core);
     const notes = new Map<unknown, string>();
@@ -132,7 +137,7 @@ export function startCoreProxy(o: { path: string; core: string; asChat: string; 
         return line;
       }
       if (req.method !== "terminal.run" || !req.params || typeof req.params !== "object") return line;
-      const d = decideRun(req.params as Params, o.templates, { asChat: o.asChat, path: o.hostPath });
+      const d = decideRun(req.params as Params, o.templates, { asChat: o.asChat, path: o.hostPath, cwd: o.cwd, exists: existsSync });
       if (!d) return line;
       if ("note" in d) {
         o.log(`core proxy: terminal.run stays a terminal: ${d.note.trim()}`);

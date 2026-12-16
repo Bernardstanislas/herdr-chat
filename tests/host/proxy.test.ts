@@ -58,6 +58,8 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     { argv: ["printer"], env: {}, labels: {} },
     { argv: ["pi-chat", "a task"], env: {}, labels: {} },
     { argv: ["sh", "-c", "echo hi"], env: {}, labels: {} },
+    { argv: ["pi", "go"], on: "m1", env: {}, labels: {} },
+    { argv: ["pi", "@brief.md"], env: {}, labels: {} },
   ];
   const lines = [...runs.map((p) => `node ${RPC} core ${q(JSON.stringify(p))}`), `node ${RPC} framed`];
   const h = await startHost({ name: "core-proxy", scenario: execs(lines), env: herdr.env, speed: 1 });
@@ -82,13 +84,16 @@ test("the core proxy: a chat-able agent run gets bin/as-chat first on its PATH a
     assert.ok(asChat(sent[3]));
     assert.deepEqual(sent[3].argv, ["reviewer", "the parser"]);
     // Unchanged: pi -p, a print template, pi-chat (already a chat), a plain program.
-    for (const i of [1, 4, 5, 6]) assert.deepEqual(sent[i], runs[i], `run ${i} goes through unchanged`);
+    // Also unchanged: a run on another machine, a launch whose @file isn't there (a chat would fail to start).
+    for (const i of [1, 4, 5, 6, 7, 8]) assert.deepEqual(sent[i], runs[i], `run ${i} goes through unchanged`);
 
     // What hc prints for each (the response's output): the reason for the two that stay terminals.
     const out = outputs(h);
     const result = (i: number) => JSON.parse(out[i]!).result;
     assert.equal(result(1).output, "herdr-chat: opened as a terminal: -p is a print mode\n");
     assert.equal(result(4).output, "herdr-chat: opened as a terminal: -p is a print mode\n");
+    assert.equal(result(7).output, "herdr-chat: opened as a terminal: it runs on m1; chats run on this computer only\n");
+    assert.equal(result(8).output, `herdr-chat: opened as a terminal: no file @brief.md in ${h.cwd}\n`);
     for (const i of [0, 2, 3, 5, 6]) assert.equal(result(i).output, "", `run ${i}: no note`);
     assert.equal(out[runs.length]!.trim(), "echoed", "after a framed hello, bytes pass both ways unchanged");
     assert.match(herdr.requests().find((r) => r.method === "hello")?.method ?? "", /hello/);
