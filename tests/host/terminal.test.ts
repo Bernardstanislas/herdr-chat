@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { startHost, idle, sleep } from "./harness.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { startHost, idle, sleep, SCENARIOS } from "./harness.ts";
+import { askLines, openAsk, readAnswer, selectedLine } from "../../host/termdialog.ts";
 
 test("hc send: a bracketed paste with an <hc from> envelope, in chunks, becomes one external prompt", async () => {
   const h = await startHost({ name: "hc-send", scenario: "abort.json", speed: 1 });
@@ -153,4 +156,68 @@ test("terminal title (OSC 0): Pi, then the first prompt, then the extension titl
   } finally {
     await h.stop();
   }
+});
+
+// A parent answers its helper's question the Herdr way: `hc read` shows the dialog, `hc send` or `hc keys` answers it.
+test("a dialog on the terminal: printed with numbered choices; `2` + Enter, `↓` + Enter, `y` and typed text answer it; Esc cancels", async () => {
+  // dialogs.json's prompt (a select, a confirm, an input) for two prompts.
+  const dialogs = JSON.parse(readFileSync(join(SCENARIOS, "dialogs.json"), "utf8"));
+  const h = await startHost({ name: "term-dialog", scenario: { ...dialogs, prompts: [...dialogs.prompts, ...dialogs.prompts] }, speed: 1 });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    const dialog = (title: string) => c.waitFor((x) => x.state.dialog?.title === title, 5000, title);
+    h.writeStdin("\u001b[200~clean up\u001b[201~\r");
+    await dialog("Allow dangerous command?");
+    await h.waitTranscript(/^\? Allow dangerous command\?\nrm -rf build\n1\. Allow\n2\. Block\n\(a number or a choice; Esc cancels\)$/m);
+    await h.waitStatus(/^blocked\(Allow dangerous command\?\)$/);
+    h.writeStdin("2\r");
+    await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "error"), 5000, "the select answered Block");
+    assert.match(JSON.stringify(c.items.find((i) => i.kind === "tool")), /Blocked by user \(Block\)/);
+
+    // The confirm: hc keys <t> down enter picks No, and the terminal shows the move.
+    await dialog("Also clear the cache?");
+    await h.waitTranscript(/^1\. Yes\n2\. No\n/m);
+    h.writeStdin("\u001b[B");
+    await h.waitTranscript(/^> 2\. No$/m);
+    h.writeStdin("\r");
+    await dialog("Name for the backup?");
+    await h.waitTranscript(/^\? Name for the backup\?\n\(type the answer; Esc cancels\)$/m);
+    await h.waitTranscript(/Cache kept \(false\)/);
+    h.writeStdin("\u001b[200~nightly\u001b[201~\r");
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.kind === "assistant" && /Backup saved as nightly\./.test(i.text)), 5000, "the input answered");
+    assert.equal(c.items.filter((i) => i.kind === "user").length, 1, "answers are not messages");
+
+    // y answers a confirm; Esc cancels a dialog (and stops the run), as in the chat.
+    h.writeStdin("\u001b[200~again\u001b[201~\r");
+    await dialog("Allow dangerous command?");
+    h.writeStdin("Allow\r");
+    await dialog("Also clear the cache?");
+    h.writeStdin("y\r");
+    await dialog("Name for the backup?");
+    await h.waitTranscript(/Cache cleared/);
+    h.writeStdin("\u001b");
+    await c.waitFor((x) => idle(x) && !x.state.dialog, 5000, "Esc cancelled the input");
+    assert.equal(c.items.filter((i) => i.kind === "user").length, 2);
+  } finally {
+    await h.stop();
+  }
+});
+
+// Claude Code's and Codex's questions: one dialog, several questions, answered one by one on the terminal.
+test("a questions dialog on the terminal: each question in turn, by number, name, several with commas, or typed", () => {
+  const d = { id: "q1", method: "questions" as const, title: "Claude asks", questions: [
+    { id: "db", question: "Which database?", options: [{ label: "Postgres" }, { label: "SQLite", recommended: true }], multiSelect: false, allowOther: true },
+    { id: "envs", question: "Where?", options: [{ label: "dev" }, { label: "staging" }, { label: "prod" }], multiSelect: true, allowOther: false },
+  ] };
+  const first = openAsk(d);
+  assert.equal(askLines(first), "? Claude asks (1/2)\nWhich database?\n1. Postgres\n2. SQLite\n(a number or a choice, or type the answer; Esc cancels)");
+  assert.equal(selectedLine(first), "> 2. SQLite", "the recommended option is where the arrow keys start");
+  const typed = readAnswer(first, "DuckDB");
+  assert.ok("next" in typed);
+  assert.match(askLines(typed.next), /^\? Claude asks \(2\/2\)\nWhere\?\n1\. dev\n2\. staging\n3\. prod\n\(a number or a choice, several with commas; Esc cancels\)$/);
+  assert.deepEqual(readAnswer(typed.next, "1, prod"), { answer: { dialog: "q1", answers: { db: "DuckDB", envs: ["dev", "prod"] } } });
+  const byEnter = readAnswer(first, null);
+  assert.ok("next" in byEnter && byEnter.next.answers.db === "SQLite");
+  assert.deepEqual(readAnswer(typed.next, "4"), { error: "Not one of the choices: answer 1–3 or a choice's name." });
 });

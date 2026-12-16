@@ -153,11 +153,13 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     patch: (p) => {
       term.observe(p.upsert);
       term.title(chat.chatTitle());
+      if ("dialog" in p.state) term.dialog(chat.state.dialog);
     },
     snapshot: () => {
       term.reset();
       term.observe(chat.timeline.items);
       term.title(chat.chatTitle());
+      term.dialog(chat.state.dialog);
     },
     toast: (level, text) => term.line(`${level === "info" ? "·" : "!"} ${text}`),
     bye: () => {},
@@ -166,6 +168,13 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     chat.send({ text, source: "external", ...(from ? { from } : {}) }).catch((e) => term.line(`! ${e instanceof Error ? e.message : e}`));
   };
   term.onAbort = () => void chat.abort();
+  term.onAnswer = (answer) => {
+    try {
+      chat.dialogAnswer(answer);
+    } catch (e) {
+      term.line(`! ${e instanceof Error ? e.message : e}`);
+    }
+  };
 
   // Its chat's pane closed: its own hidden pane (and the tab) closes, then it exits (panewatch.ts).
   // Only then is the chat closed: any other end (a restart, its kill, a take-over) leaves a composer
