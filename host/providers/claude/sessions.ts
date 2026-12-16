@@ -1,15 +1,14 @@
 // Claude Code's session files: ~/.claude/projects/<cwd, non-alphanumerics → '-'>/<id>.jsonl
 // ($CLAUDE_CONFIG_DIR instead of ~/.claude), and the CLI's live-process registry
 // ~/.claude/sessions/<pid>.json.
-import { readdirSync, statSync, readFileSync, realpathSync, openSync, readSync, closeSync, existsSync } from "node:fs";
+import { readdirSync, statSync, readFileSync, realpathSync, existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import type { SessionInfo, SessionScope } from "../types.ts";
 import { jsonlFiles, subdirs } from "../../jsonl.ts";
+import { eachRecord, findRecord, kindOf, type Rec } from "./transcript.ts";
 import { typedSkills } from "./skills.ts";
-
-type Rec = Record<string, any>;
 
 export function configDir(): string {
   return process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
@@ -35,35 +34,6 @@ export function sessionIdOf(path: string): string {
   return basename(path).replace(/\.jsonl$/, "");
 }
 
-const MAX_READ = 32 * 1024 * 1024;
-
-/** The records of a transcript (at most 32 MiB of it); unparsable lines are skipped. */
-export function readTranscript(path: string): Rec[] {
-  let size: number;
-  try {
-    size = statSync(path).size;
-  } catch {
-    return [];
-  }
-  const n = Math.min(size, MAX_READ);
-  const buf = Buffer.alloc(n);
-  const fd = openSync(path, "r");
-  try {
-    readSync(fd, buf, 0, n, 0);
-  } finally {
-    closeSync(fd);
-  }
-  const out: Rec[] = [];
-  for (const line of buf.toString("utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r === "object") out.push(r);
-    } catch {}
-  }
-  return out;
-}
-
 /**
  * Whether the session was started in Claude Code's Code Mode (experimental),
  * whose `repl-mode` records say so. Claude Code resumes such a session only in
@@ -72,17 +42,17 @@ export function readTranscript(path: string): Rec[] {
  * so it can't be resumed here" (2.1.329), so a chat can't take it over.
  */
 export function codeModeSession(path: string): boolean {
-  return readTranscript(path).some((r) => r.type === "repl-mode" && r.replMode === true);
+  return findRecord(path, REPL_MODE, (r) => r.replMode === true) !== null;
 }
+const REPL_MODE = new Set(["repl-mode"]);
 
 /** A user record that a person typed (not a tool result, a CLI marker or a meta record). */
 export function promptText(r: Rec): string | null {
-  if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary) return null;
+  if (r.type !== "user" || r.isSidechain || r.isMeta || r.isCompactSummary || kindOf(r) === "tool-result") return null;
   const c = r.message?.content;
   let text: string;
   if (typeof c === "string") text = c;
   else if (Array.isArray(c)) {
-    if (c.some((b: Rec) => b?.type === "tool_result")) return null;
     text = c.filter((b: Rec) => b?.type === "text").map((b: Rec) => b.text).join("\n");
     if (!text && !c.some((b: Rec) => b?.type === "image")) return null;
   } else return null;
@@ -107,10 +77,12 @@ export function describeSession(path: string): SessionInfo | null {
   let count = 0;
   let cwd: string | null = null;
   const ids = new Set<string>();
-  for (const r of readTranscript(path)) {
+  // The title, the messages, and the folder from the first record that has one.
+  const kinds = (k: string) => k === "custom-title" || k === "user" || k === "assistant" || !cwd;
+  const take = (r: Rec) => {
     if (r.type === "custom-title" && typeof r.customTitle === "string") name = r.customTitle || null;
     if (!cwd && typeof r.cwd === "string" && r.cwd) cwd = r.cwd;
-    if (r.isSidechain) continue;
+    if (r.isSidechain) return;
     const p = promptText(r);
     if (p !== null) {
       count++;
@@ -120,6 +92,11 @@ export function describeSession(path: string): SessionInfo | null {
       ids.add(r.message.id);
       count++;
     }
+  };
+  try {
+    eachRecord(path, kinds, take);
+  } catch {
+    return null; // unreadable: not listed
   }
   return { path, name, firstMessage: first, modified: st.mtimeMs, messageCount: count, cwd };
 }
