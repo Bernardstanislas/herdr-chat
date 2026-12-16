@@ -297,9 +297,11 @@ export class Connection {
       ...(session && this.o.handOver?.pid ? ["--after-pid", String(this.o.handOver.pid),
         ...(this.o.handOver.model ? ["--model", this.o.handOver.model] : []),
         ...(this.o.handOver.thinking ? ["--thinking", this.o.handOver.thinking] : [])] : []),
-      // The agent's command and arguments (readConfig).
+      // An agent another chat's agent opened (props args, task): its first message, on this chat's first start only.
+      ...(!entry && this.o.launch?.task ? [`--task=${this.o.launch.task}`] : []),
+      // The agent's command and arguments (readConfig), then the launch's.
       ...(agent.command ? [`--${provider}`, agent.command] : []),
-      ...(agent.args.length ? ["--", ...agent.args] : []),
+      ...(agent.args.length || this.o.launch?.args.length ? ["--", ...agent.args, ...(this.o.launch?.args ?? [])] : []),
     ];
     const r = await hc(args);
     this.o.log?.(`hc run host: code ${r.code} ${r.stdout.trim()} ${r.stderr.trim()}`);

@@ -1,10 +1,11 @@
-// The proxies a chat's agent talks to Herdr through (core.ts), in the host's own run folder. Their
+// The proxies a chat's agent talks to Herdr through (core.ts, app.ts), in the host's own run folder. Their
 // addresses go only into the agent's environment (providers/env.ts): the host itself uses the real sockets.
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { IS_WIN } from "../platform.ts";
 import { coreTemplates, startCoreProxy } from "./core.ts";
+import { startAppProxy } from "./app.ts";
 
 /**
  * bin/as-chat: `<agent>` there starts that agent as a sub-agent chat. By the host's entry (host/main.ts in a clone,
@@ -41,6 +42,13 @@ export async function startProxies(o: { appHome: string; cwd: string; log: (m: s
     } catch (e) {
       o.log(`core proxy: not started: ${e}`);
     }
+  }
+  try {
+    const home = join(dir, "app");
+    (await startAppProxy({ dir: home, real: o.appHome, core, cwd: o.cwd, read: (f) => readFileSync(f, "utf8"), log: o.log })).unref();
+    env.HERDR_APP_HOME = home;
+  } catch (e) {
+    o.log(`app proxy: not started: ${e}`);
   }
   return env;
 }
