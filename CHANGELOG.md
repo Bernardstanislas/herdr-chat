@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/ChmaraX/herdr-chat/compare/v0.8.0...v0.8.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **claude:** read whole transcripts over 32 MiB, fast and light ([#111](https://github.com/ChmaraX/herdr-chat/issues/111)) ([1b1fa66](https://github.com/ChmaraX/herdr-chat/commit/1b1fa667127c2c96ca840d19f54e08b45ab2d79e))
+
 ## [0.8.0](https://github.com/ChmaraX/herdr-chat/compare/v0.7.0...v0.8.0) (2026-12-13)
 
 
