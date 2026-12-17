@@ -5,10 +5,14 @@
 // gives it no room, through splits, closes and restarts. No command reaches
 // a pane's `hidden`, so the document is written here (doc.get, edit, doc.set
 // with the version read; docs/dev/research/split-glitch.md §2–§3).
+//
+// A chat on another machine (machine.js): its tab is in that machine's core and document, which name
+// things without the "<machine>/" the app puts in front. Ids go in bare and come out full.
 
 import { exec, panes, spaces } from "herdr";
 import * as fs from "fs/promises";
-import { readConfig, stateDir } from "./connection.js";
+import { readConfig, remoteSetup, stateDir } from "./connection.js";
+import { bare, full, machine, onMachine, onThisMachine } from "./machine.js";
 import { PLATFORM } from "./platform.js";
 import { hexId } from "./util.js";
 
@@ -20,7 +24,10 @@ const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 async function rpc(method, params, at = null) {
   const req = JSON.stringify({ jsonrpc: "2.0", id: 2, method, params });
   const wait = at ? `perl -MTime::HiRes=time,sleep -e '$d = $ARGV[0] - time; sleep($d) if $d > 0' ${(at / 1000).toFixed(3)}; ` : "";
-  const r = PLATFORM.win ? await winRpc(req, at) : await exec("/bin/sh", ["-c", `{ printf '%s\\n' ${q(HELLO)}; ${wait}printf '%s\\n' ${q(req)}; } | hc connect`]);
+  // The core of the chat's machine: its hc, there.
+  const hcBin = machine() ? (await remoteSetup())?.hc || "hc" : "hc";
+  const r = PLATFORM.win && !machine() ? await winRpc(req, at)
+    : await exec("/bin/sh", ["-c", `{ printf '%s\\n' ${q(HELLO)}; ${wait}printf '%s\\n' ${q(req)}; } | ${q(hcBin)} connect`], onMachine());
   if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || `hc connect: exit ${r.code}`);
   const res = r.stdout.trim().split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((x) => x?.id === 2);
   if (!res) throw new Error(`${method}: no answer`);
@@ -65,10 +72,11 @@ function walk(n, f, parent = null) {
 // {chat: {pane, tab, space} | null, host: {pane, tab, space, hidden, px} | null}
 export function locate(doc, chat, terminal) {
   let me = null, host = null;
+  terminal = bare(terminal);
   for (const s of doc?.spaces ?? []) for (const t of s.tabs ?? []) walk(t.root, (n) => {
     const c = n.content;
-    if (c?.mod && c.props?.chat === chat && !me) me = { pane: n.id, tab: t.id, space: s.id };
-    if (terminal && c?.terminal === terminal && !host) host = { pane: n.id, tab: t.id, space: s.id, hidden: Boolean(n.hidden), px: n.size?.px ?? null };
+    if (c?.mod && c.props?.chat === chat && !me) me = { pane: full(n.id), tab: full(t.id), space: full(s.id) };
+    if (terminal && c?.terminal === terminal && !host) host = { pane: full(n.id), tab: full(t.id), space: full(s.id), hidden: Boolean(n.hidden), px: n.size?.px ?? null };
   });
   return { chat: me, host };
 }
@@ -77,12 +85,14 @@ export function locate(doc, chat, terminal) {
 // hidden node appended to the tab's root. Returns what it did, or null when
 // there's nothing to do (already hidden) or no such tab.
 export function hideIn(doc, tab, terminal) {
+  tab = bare(tab);
+  terminal = bare(terminal);
   let node = null;
   for (const s of doc?.spaces ?? []) for (const x of s.tabs ?? []) walk(x.root, (n) => { if (n.content?.terminal === terminal) node = n; });
   if (node) {
     if (node.hidden) return null;
     node.hidden = true;
-    return { did: "flagged", pane: node.id };
+    return { did: "flagged", pane: full(node.id) };
   }
   const t = (doc?.spaces ?? []).flatMap((s) => s.tabs ?? []).find((x) => x.id === tab);
   if (!t?.root) return null;
@@ -90,24 +100,24 @@ export function hideIn(doc, tab, terminal) {
   // A tab's root is a container; a lone block (another client's shape) is wrapped in a row.
   if (!t.root.children) t.root = { id: `s${hexId(32)}`, type: "row", children: [t.root] };
   t.root.children.push(block);
-  return { did: "added", pane: block.id };
+  return { did: "added", pane: full(block.id) };
 }
 
 // Whether the document holds what the app shows now: the same tabs and
 // panes. The app writes its own changes a moment after it makes them, and a
 // write of ours that lands first makes it take our document and drop its
 // change (a new tab gone: "Layout changed elsewhere"). So ours waits until
-// the app's latest change is in the document. (This machine's only: remote
-// ids have a "/".)
+// the app's latest change is in the document. (The chat's machine's only:
+// the app puts "<machine>/" in front of another machine's ids.)
 export function inStep(doc, except = null) {
+  except = except && bare(except);
   const docTabs = new Set(), docPanes = new Set();
   for (const s of doc?.spaces ?? []) for (const t of s.tabs ?? []) {
     docTabs.add(t.id);
     walk(t.root, (n) => { if (!n.children?.length && n.id !== except) docPanes.add(n.id); }); // the leaves: panes (`except`: the one we add)
   }
-  const local = (id) => !String(id).includes("/");
-  const appTabs = spaces().flatMap((s) => s.tabs.map((t) => t.id)).filter(local);
-  const appPanes = panes().map((p) => p.pane).filter(local);
+  const appTabs = spaces().flatMap((s) => s.tabs.map((t) => t.id)).filter(onThisMachine).map(bare);
+  const appPanes = panes().map((p) => p.pane).filter(onThisMachine).map(bare);
   return appTabs.length === docTabs.size && appTabs.every((t) => docTabs.has(t))
     && appPanes.length === docPanes.size && appPanes.every((p) => docPanes.has(p));
 }

@@ -1,9 +1,10 @@
-import { appHome, hc, readTextFile, terminals } from "herdr";
+import { appHome, exec, hc, readTextFile, terminals } from "herdr";
 import { openLink } from "./transport.js";
-import { DEFAULT_PROVIDER, MOD, message } from "./util.js";
+import { DEFAULT_PROVIDER, MOD, PROVIDERS, message } from "./util.js";
+import { full, machine, onMachine } from "./machine.js";
 
 export const stateDir = () => `${appHome()}/data/herdr-chat`;
-export const registryPath = (chat) => `${stateDir()}/chats/${chat}.json`;
+export const registryPath = (chat, dir = stateDir()) => `${dir}/chats/${chat}.json`;
 
 async function readJson(path) {
   try {
@@ -35,12 +36,66 @@ export async function readConfig() {
     };
   };
   // `"cost": false` hides the cost (the footer's and each run's), `"limits": false` the usage limits chip (README "Configuration").
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent };
+  // `machines.<name>`: what a chat on that machine (machine.js) uses there, over what remoteSetup finds.
+  const machines = mine.machines && typeof mine.machines === "object" ? mine.machines : {};
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent, machines };
+}
+
+// What a chat on another machine needs there, looked up once per machine: its home, its herdr-chat host
+// (a release's current/bin/herdr-chat-host, else herdr-chat-host on the PATH), node, hc and each agent,
+// from the login shell's PATH (a core terminal lacks it, as install.sh says of this machine's).
+const PROBE = [
+  `P=$("\${SHELL:-/bin/sh}" -lc 'printf "\\n@@%s\\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^@@//p' | tail -1)`,
+  `PATH="\${P:+$P:}$PATH:$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin"`,
+  `echo "home=$HOME"`,
+  `h="\${XDG_DATA_HOME:-$HOME/.local/share}/herdr-chat/current/bin/herdr-chat-host"`,
+  `[ -x "$h" ] || h=$(command -v herdr-chat-host || true)`,
+  `echo "host=$h"`,
+  `for p in node hc "$@"; do echo "$p=$(command -v "$p" || true)"; done`,
+].join("\n");
+const remotes = new Map(); // machine → Promise of its setup
+
+/**
+ * The chat's machine's setup (null for this machine): {machine, ssh, home, host, node, hc, stateDir, agents},
+ * agents: provider → its command there. settings.json `machines.<name>` goes over what is found:
+ * `ssh` (the ssh destination for the host's port, default the machine's name), `host`, `node`, `hc`,
+ * `stateDir`, and `<provider>.command`. A failed lookup is tried again next time.
+ */
+export async function remoteSetup(cfg = null) {
+  const m = machine();
+  if (!m) return null;
+  cfg ??= await readConfig();
+  const over = cfg.machines?.[m] && typeof cfg.machines[m] === "object" ? cfg.machines[m] : {};
+  if (!remotes.has(m)) {
+    const p = exec("/bin/sh", ["-c", PROBE, "probe", ...PROVIDERS], { on: m, timeout: 30_000 }).then((r) => {
+      if (r.code !== 0) throw new Error(`can't reach ${m}: ${(r.stderr || r.stdout).trim() || `exit ${r.code}`}`);
+      return Object.fromEntries(r.stdout.split("\n").map((l) => /^([\w-]+)=(.*)$/.exec(l)).filter(Boolean).map((x) => [x[1], x[2].trim()]));
+    });
+    remotes.set(m, p);
+    p.catch(() => remotes.delete(m));
+  }
+  const found = await remotes.get(m);
+  const str = (v) => (typeof v === "string" && v ? v : null);
+  const home = found.home || null;
+  const agents = Object.fromEntries(PROVIDERS.map((id) => [id, str(over[id]?.command) ?? str(found[id])]));
+  return {
+    machine: m, ssh: str(over.ssh) ?? m, home,
+    host: str(over.host) ?? str(found.host), node: str(over.node) ?? str(found.node), hc: str(over.hc) ?? str(found.hc),
+    stateDir: str(over.stateDir) ?? (home ? `${home}/.local/state/herdr-chat` : null), agents,
+  };
+}
+
+/** Where the chat's host keeps its registry: this app's data, or the host's default on the chat's machine. */
+export async function chatStateDir() {
+  if (!machine()) return stateDir();
+  const r = await remoteSetup();
+  if (!r?.stateDir) throw new Error(`no home on ${r?.machine}`);
+  return r.stateDir;
 }
 
 export async function readRegistry(chat) {
   try {
-    const text = await readTextFile(registryPath(chat));
+    const text = await readTextFile(registryPath(chat, await chatStateDir()), onMachine());
     return text ? JSON.parse(text) : null;
   } catch {
     return null;
@@ -69,7 +124,7 @@ export function runsHost(t) {
 // only carries the chat's label (a second host from before that, one that is
 // starting or refusing) is not it. new-chat/update.js pairs them the same way.
 export function registeredHost(entry) {
-  const a = entry?.terminal;
+  const a = full(entry?.terminal); // the host's own address, in its machine's core
   return (a && terminals().find((t) => t.address === a && t.state === "live" && runsHost(t) && t.labels?.["herdr-chat.chat"] === entry.chat)) || null;
 }
 
@@ -134,7 +189,7 @@ export class Connection {
     if (!s) return false;
     const age = Date.now() - s.at;
     if (age < START_GRACE) return true;
-    const runs = !s.address || terminals().some((t) => t.address === s.address && t.state === "live" && runsHost(t));
+    const runs = !s.address || terminals().some((t) => t.address === full(s.address) && t.state === "live" && runsHost(t));
     return runs && age < START_MAX;
   }
 
@@ -189,7 +244,7 @@ export class Connection {
     }
     let link;
     try {
-      link = await openLink(entry);
+      link = await openLink(entry, machine() ? (await remoteSetup())?.ssh : null);
     } catch (e) {
       await this.ensureHost(cx, entry);
       return;
@@ -271,16 +326,28 @@ export class Connection {
     // The chat's agent: its props, else what the registry recorded (a reopened chat keeps it).
     const provider = this.o.provider ?? entry?.provider ?? DEFAULT_PROVIDER;
     this.provider = provider;
-    const host = cfg.host;
+    // A chat on another machine (machine.js) runs that machine's host, node, hc and agent.
+    let remote = null;
+    try {
+      remote = await remoteSetup(cfg);
+    } catch (e) {
+      this.started = null;
+      this.set("failed", message(e), cx);
+      return; // tried again at the next attempt (not startFailed: a machine coming back is enough)
+    }
+    const host = remote ? remote.host : cfg.host;
     const agent = cfg.agent(provider);
     if (!host) {
       this.started = null;
       this.startFailed = true;
-      this.set("failed", `mods/${MOD}/config.json has no "host"`, cx);
+      this.set("failed", remote ? `no herdr-chat on ${remote.machine}: install a release there (~/.local/share/herdr-chat/current), put herdr-chat-host on its PATH, or set machines.${remote.machine}.host in settings.json` : `mods/${MOD}/config.json has no "host"`, cx);
       return;
     }
     const env = { ...agent.env, ...(this.o.hostEnv ?? {}) };
-    if (cfg.node) env.HERDR_CHAT_NODE = cfg.node;
+    const node = remote ? remote.node : cfg.node;
+    if (node) env.HERDR_CHAT_NODE = node;
+    if (remote?.hc) env.HERDR_CHAT_HC = remote.hc;
+    const command = remote ? remote.agents[provider] : agent.command;
     const session = this.o.session ?? entry?.sessionFile ?? null;
     const args = [
       // No --name: the registry and the herdr-chat.chat label identify it, and
@@ -288,9 +355,11 @@ export class Connection {
       // labels yet: the app would adopt it as a visible pane. The chat adds
       // its pane, hidden, to the layout document, then labels it (main.js
       // keepHostHidden). --keep: the core keeps it, as adoption would.
-      "run", "--bg", "--json", "--keep", "--no-parent", "--cwd", this.o.cwd,
+      // A chat on another machine: there (--on), with the host's own state dir and app home there.
+      "run", ...(remote ? ["--on", remote.machine] : []), "--bg", "--json", "--keep", "--no-parent", "--cwd", this.o.cwd,
       "--label", `herdr-chat.chat=${this.o.chat}`, "--label", "herdr-chat.role=host",
-      "--", ...hostArgv(cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd, "--state-dir", stateDir(), "--app-home", appHome(), "--provider", provider,
+      "--", ...hostArgv(remote ? { node } : cfg, host, Object.entries(env).map(([k, v]) => `${k}=${v}`)), "serve", "--chat", this.o.chat, "--cwd", this.o.cwd,
+      "--state-dir", remote ? remote.stateDir : stateDir(), ...(remote ? [] : ["--app-home", appHome()]), "--provider", provider,
       ...(session ? ["--session", session] : []),
       // A Pi TUI this chat takes over: the host waits for its pid, then uses its model and
       // thinking (only while that pid lives: a later restart of the chat ignores them).
@@ -298,7 +367,7 @@ export class Connection {
         ...(this.o.handOver.model ? ["--model", this.o.handOver.model] : []),
         ...(this.o.handOver.thinking ? ["--thinking", this.o.handOver.thinking] : [])] : []),
       // The agent's command and arguments (readConfig).
-      ...(agent.command ? [`--${provider}`, agent.command] : []),
+      ...(command ? [`--${provider}`, command] : []),
       ...(agent.args.length ? ["--", ...agent.args] : []),
     ];
     const r = await hc(args);

@@ -10,7 +10,7 @@
 // composer (text, keys, the card), chrome (footer controls, statuses,
 // widgets, queue, the plan strip, empty state), menus (slash/@ menus, pickers), dialogs,
 // files (open in an editor), keymap (its key bindings, kept when Herdr rebuilds
-// the app's keymap), debug (E2E dump).
+// the app's keymap), machine (a chat whose host runs on another machine: props.machine), debug (E2E dump).
 //
 // Commands (`chat.<c>`, also how E2E drives what a click does):
 //   focus · toggle:<id> (an item, a group `g-…`, `code:…`) · click:<control>
@@ -26,14 +26,16 @@
 //   handoff:return|show|close|cancel (the hand-off banner), conflict:go|take
 
 import { View, div } from "gpui-kit";
+import * as fs from "fs/promises";
 import { fps_monitor } from "gpui-fps";
 import { v_flex, h_flex, Popup } from "gpui-base";
-import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
+import { agents, appHome, closeOverlay, exec, readTextFile, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
-import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
+import { Connection, NotTaken, hostArgv, readConfig, readRegistry, registeredHost, runsHost, stateDir } from "./connection.js";
+import { bare, fetchFile, full, machine, onThisMachine, uploadFiles } from "./machine.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
@@ -137,6 +139,8 @@ export default class HerdrChat extends View {
       placeholder: `Message ${PROVIDER_NAMES[this.provider ?? DEFAULT_PROVIDER] ?? "the agent"}…`,
       onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
       onPasteOther: (cx) => this.pasteImage(cx),
+      // A chat on another machine: what the clipboard holds goes there first (pasteToMachine).
+      onPaste: (text, cx) => (machine() ? this.pasteToMachine(text, cx) : false),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
       // A paste still being saved has no file yet: pasteImage detaches the one that comes.
       onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
@@ -158,7 +162,7 @@ export default class HerdrChat extends View {
       log: (m) => this.log(m),
     });
     if (!this.cwd) this.cwd = p.cwd ?? null;
-    this.updater = new Updater({ sub: Boolean(this.sub), log: (m) => this.log(m) }); // a host older than the install (update.js)
+    this.updater = new Updater({ sub: Boolean(this.sub), remote: Boolean(machine()), log: (m) => this.log(m) }); // a host older than the install (update.js)
     cx.spawn(async (cx) => { await this.updater.load(); this.debug.mark(); cx.notify(); });
     this.conn.start(cx);
     this.commands(cx);
@@ -249,9 +253,9 @@ export default class HerdrChat extends View {
   // No layout document (no hc on PATH?): the host's tab label, else the only chat pane.
   guessPlace() {
     const mine = panes().filter((p) => p.mod === MOD);
-    const hostTab = this.conn.hostTerminal()?.labels?.["herdr.tab"];
+    const hostTab = full(this.conn.hostTerminal()?.labels?.["herdr.tab"]);
     const pane = (hostTab && mine.find((p) => p.tab === hostTab)) || (mine.length === 1 ? mine[0] : null);
-    if (!pane || String(pane.tab).includes("/")) return;
+    if (!pane || !onThisMachine(pane.tab)) return;
     const space = spaces().find((sp) => sp.tabs.some((x) => x.id === pane.tab))?.id;
     if (!space) return;
     this.place = { pane: pane.pane, tab: pane.tab, space };
@@ -457,7 +461,7 @@ export default class HerdrChat extends View {
     }
     const term = this.conn.hostTerminal();
     if (term?.parent) return false; // a sub-agent is its parent's: never restarted from here
-    const label = term?.labels?.["herdr.tab"];
+    const label = full(term?.labels?.["herdr.tab"]); // the host's machine's own id
     const docTab = this.hide?.terminal === term?.address ? this.hide?.tab : null;
     const tab = label || docTab;
     if (!term || !tab || this.placeFrom !== "doc" || !this.place || tab === this.place.tab) return false;
@@ -583,7 +587,7 @@ export default class HerdrChat extends View {
         if (!term.labels?.["herdr.tab"] && !h.labeling) {
           h.labeling = true;
           const { space, tab } = this.place;
-          const r = await hc(["label", term.address, `herdr.space=${space}`, `herdr.tab=${tab}`]);
+          const r = await hc(["label", term.address, `herdr.space=${bare(space)}`, `herdr.tab=${bare(tab)}`]);
           h.labeling = false;
           if (r.code !== 0) this.log(`hc label ${term.address}: ${(r.stderr || r.stdout).trim()}`);
           else this.log(`host ${term.address}: labeled for tab ${tab}`);
@@ -651,7 +655,7 @@ export default class HerdrChat extends View {
       if (term.labels?.["herdr.tab"] || f.labeled) return;
       f.labeled = true;
       const { space, tab } = this.place;
-      cx.spawn(async () => { await hc(["label", term.address, `herdr.space=${space}`, `herdr.tab=${tab}`]); });
+      cx.spawn(async () => { await hc(["label", term.address, `herdr.space=${bare(space)}`, `herdr.tab=${bare(tab)}`]); });
       return;
     }
     if (px === 0 || (f.resized === pane.pane && Date.now() - f.resizedAt < 3000)) return; // (px: what the document says)
@@ -714,8 +718,12 @@ export default class HerdrChat extends View {
   // - a duplicate: a second host of a chat whose registry names another live
   //   host (from before a host refused to be a chat's second, host/claim.ts);
   // - the shell herdr-core restored in a host's place.
+  //
+  // This machine's hosts only: another machine's chats are in that machine's document (machine.js), and
+  // their hosts end themselves when their pane goes (host/panewatch.ts). A chat on another machine sweeps nothing.
   sweepOrphans(cx) {
     this.sweptAt = Date.now();
+    if (machine()) return;
     cx.spawn(async () => {
       let doc;
       try { doc = await readDoc(); } catch { return; }
@@ -727,7 +735,7 @@ export default class HerdrChat extends View {
       const toEnd = new Map(); // terminal → why it goes
       for (const t of terminals()) {
         const chat = t.labels?.["herdr-chat.chat"];
-        if (t.state !== "live" || !chat) continue;
+        if (t.state !== "live" || !chat || !onThisMachine(t.address)) continue;
         // A sub-agent (a parent, or the launcher's role=subagent) has no pane by design and is its parent's.
         if (runsHost(t) && (t.parent || t.labels?.["herdr-chat.role"] !== "host")) continue;
         let why = null;
@@ -1037,6 +1045,12 @@ export default class HerdrChat extends View {
   }
 
   drop(paths, cx) {
+    if (machine() && paths.length) return this.sendToMachine(paths, cx);
+    this.placeFiles(paths, cx);
+  }
+
+  // Files where the host can read them: an image becomes a chip, any other file an @mention.
+  placeFiles(paths, cx) {
     let text = this.composer.value;
     for (const p of paths) {
       if (IMAGE.test(p)) {
@@ -1048,6 +1062,65 @@ export default class HerdrChat extends View {
     }
     if (text !== this.composer.value) this.composer.set(text);
     this.composer.focus();
+    this.debug.mark();
+    cx.notify();
+  }
+
+  // A chat on another machine (machine.js): a paste reaches its host there, which can't read this
+  // machine's clipboard or files. So the clipboard's files (copied in a file manager, a screenshot tool's
+  // file), else its image, are copied first into the chat's folder there (<cwd>/.context/, machine.js
+  // uploadFiles), then placed as a drop's are. With neither, the text is pasted as it is. The clipboard
+  // is read by this machine's host program (`herdr-chat-host clipboard`, its macOS, Linux and Windows code).
+  pasteToMachine(text, cx) {
+    cx.spawn(async (cx) => {
+      let got = { files: [], image: null };
+      try {
+        const cfg = await readConfig();
+        if (!cfg.host) throw new Error(`mods/${MOD}/config.json has no "host"`);
+        const argv = hostArgv(cfg, cfg.host);
+        const r = await exec(argv[0], [...argv.slice(1), "clipboard"], { timeout: 20000 });
+        if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim().replace(/^herdr-chat-host: /, "") || `exit ${r.code}`);
+        got = JSON.parse(r.stdout);
+      } catch (e) {
+        this.log(`clipboard: ${message(e)}`);
+        if (!text) this.flash(`Can't read the clipboard: ${message(e)}`, cx);
+      }
+      const files = got.files?.length ? got.files : got.image ? [got.image] : [];
+      if (!files.length) {
+        if (text) this.composer.ta.replace(text);
+        else this.flash("The clipboard has no file or image", cx);
+        this.debug.mark();
+        cx.notify();
+        return;
+      }
+      await this.sendToMachine(files, cx);
+      if (got.image) fs.unlink(got.image).catch(() => {});
+    });
+    return true;
+  }
+
+  // Copies this machine's files to the chat's machine, with a chip that spins meanwhile (sending waits
+  // for it, as for a paste), then places them there. A chip taken away meanwhile drops them.
+  async sendToMachine(files, cx) {
+    const m = machine();
+    const cwd = this.cwd ?? this.store.state.cwd;
+    if (!cwd) return this.flash(`The chat has no folder on ${m} to send files to yet`, cx);
+    const chip = this.composer.addChip(null, { pending: true, label: `${files.length > 1 ? `${files.length} files` : baseName(files[0])}`, note: `Sending to ${m}…` });
+    this.debug.mark();
+    cx.notify();
+    const done = () => {
+      const i = this.composer.chips.indexOf(chip);
+      if (i >= 0) this.composer.chips.splice(i, 1);
+      return i >= 0;
+    };
+    try {
+      const cfg = await readConfig();
+      const paths = await uploadFiles(cfg.hc, cwd, files);
+      if (done()) this.placeFiles(paths, cx);
+    } catch (e) {
+      done();
+      this.flash(`Can't send to ${m}: ${message(e)}`, cx);
+    }
     this.debug.mark();
     cx.notify();
   }
@@ -1629,12 +1702,33 @@ export default class HerdrChat extends View {
   // An image or diagram, big, in a dialog over the window.
   enlarge(path, size, cx) {
     const rel = homeRel(path, appHome());
+    if (!rel && machine()) return this.enlargeFromMachine(path, size, cx);
     if (!rel) return this.flash("Can't show a file outside the app's folder", cx);
     const w = Math.min(1400, Math.max(320, (size?.w ?? 900) + 48));
     const h = Math.min(1000, Math.max(240, (size?.h ?? 600) + 80));
     this.enlarged = path;
     openOverlay({ mod: MOD, kind: "dialog", width: 0.85, height: 0.85, props: { viewer: { path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h] } } });
     this.debug.mark();
+  }
+
+  // A chat on another machine: its images (the host's, the agent's) are files there. The viewer shows
+  // only files under the app's folder, so one is copied into data/herdr-chat/viewed/ first, once.
+  enlargeFromMachine(path, size, cx) {
+    let h = 0;
+    for (const ch of `${machine()}:${path}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    const ext = (/\.[a-z0-9]{1,5}$/i.exec(path)?.[0] ?? ".png").toLowerCase();
+    const local = `${stateDir()}/viewed/${h.toString(16)}${ext}`;
+    const fetched = (this.fetched ??= new Set());
+    if (fetched.has(local)) return this.enlarge(local, size, cx);
+    cx.spawn(async (cx) => {
+      try {
+        await fetchFile((await readConfig()).hc, path, local);
+        fetched.add(local);
+        this.enlarge(local, size, cx);
+      } catch (e) {
+        this.flash(`Can't show ${baseName(path)} from ${machine()}: ${message(e)}`, cx);
+      }
+    });
   }
 
   // An SVG's natural size, from its viewBox / width / height (read once, off
@@ -1668,6 +1762,7 @@ export default class HerdrChat extends View {
 
   // A file a tool touched, in an editor (files.js).
   openFile(path, line, cx) {
+    if (machine()) return this.flash(`Opening files isn't available yet in a chat on another machine (${machine()}): ${path}`, cx);
     const me = this.myPane();
     // Absolute: /…, or C:\… on Windows. A network path (\\server\…) is refused in openFile.
     const abs = this.absPath(path);
@@ -1915,6 +2010,7 @@ export default class HerdrChat extends View {
   startHandoff(mode, name, cx, utilityArgv, input) {
     if (this.sub) return this.flash(`/${name} isn't available in a sub-agent's chat: its parent drives this session (/transcript shows the host's terminal)`, cx);
     if (this.handoff) return this.flash(`${this.providerName()}'s terminal is already open`, cx);
+    if (machine()) return this.flash(`/${name} isn't available yet in a chat on another machine (${machine()})`, cx);
     this.handoff = { mode, name, terminal: null, at: Date.now(), overlay: null };
     this.debug.mark();
     cx.spawn(async (cx) => {
@@ -2090,9 +2186,9 @@ export default class HerdrChat extends View {
     const k = this.subTerm();
     const all = terminals();
     const parent = k?.parent ? all.find((t) => t.address === k.parent) : null;
-    const tabOf = (addr) => parent?.labels?.["herdr.tab"] ?? panes().find((p) => p.terminal === addr)?.tab ?? null;
+    const tabOf = (addr) => full(parent?.labels?.["herdr.tab"]) ?? panes().find((p) => p.terminal === addr)?.tab ?? null;
     const ptab = parent ? tabOf(parent.address) : null;
-    const space = parent?.labels?.["herdr.space"] ?? spaces().find((sp) => sp.tabs.some((x) => x.id === ptab))?.id ?? focused()?.space ?? null;
+    const space = full(parent?.labels?.["herdr.space"]) ?? spaces().find((sp) => sp.tabs.some((x) => x.id === ptab))?.id ?? focused()?.space ?? null;
     const name = k?.name || this.displayName();
     const provider = this.store.state.provider ?? this.conn.provider ?? this.provider ?? null;
     cx.spawn(async (cx) => {
@@ -2105,7 +2201,7 @@ export default class HerdrChat extends View {
         run("pane.focus", { pane: open.pane });
       } else {
         run("tab.new", { name: name.length > 32 ? name.slice(0, 31) + "…" : name, ...(space ? { space } : {}), mod: MOD,
-          props: { chat: this.chat, subagent: this.sub, ...(provider ? { provider } : {}), ...(this.cwd ? { cwd: this.cwd } : {}) } });
+          props: { chat: this.chat, subagent: this.sub, ...(provider ? { provider } : {}), ...(this.cwd ? { cwd: this.cwd } : {}), ...(machine() ? { machine: machine() } : {}) } });
       }
       this.log(`open as tab: ${open ? `tab ${open.tab} already has it` : `new tab in ${space ?? "the focused space"}`}`);
       this.closePeek();

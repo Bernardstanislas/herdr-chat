@@ -77,7 +77,7 @@ const THUMB = { w: 64, h: 48 };
 export class Composer {
   // `skills()`: the chat's skill commands, [{command, name}] (main.js).
   // `onRemoveChip(chip)`: an image chip's ✕.
-  constructor(cx, { onChange, onPasteOther, onRemoveChip, placeholder, skills }) {
+  constructor(cx, { onChange, onPasteOther, onPaste, onRemoveChip, placeholder, skills }) {
     this.ta = TextareaState.new({ placeholder: placeholder ?? "Message…" });
     this.ta.set_auto_grow(1, 10);
     this.skills = skills ?? (() => []);
@@ -100,6 +100,7 @@ export class Composer {
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
     this.ta.on("blur", (_e, cx) => { this.focused = false; cx.notify(); });
     this.onPasteOther = onPasteOther;
+    this.onPaste = onPaste ?? null; // true: it took the paste (a chat on another machine: main.js pasteToMachine)
     this.ta.on("paste_other", (_e, cx) => this.onPasteOther?.(cx));
   }
 
@@ -107,6 +108,7 @@ export class Composer {
   // field's change event follows), else what a paste of no text does (an image).
   pasteKey(cx) {
     const text = cx.read_from_clipboard();
+    if (this.onPaste?.(text, cx)) return;
     if (text) this.ta.replace(text);
     else this.onPasteOther?.(cx);
   }
@@ -193,8 +195,9 @@ export class Composer {
 
   // `pending`: an image the host is still saving (main.js attachImage, pasteImage); it gets the thumbnail's
   // box with a spinner. A pasted one has no file yet (`path` null) until the host answers.
-  addChip(path, { pending = false, size = null, label = null } = {}) {
-    const chip = { path, size, label: label ?? baseName(path), pending };
+  // `note`: what a pending chip's tooltip says ("Attaching…").
+  addChip(path, { pending = false, size = null, label = null, note = null } = {}) {
+    const chip = { path, size, label: label ?? baseName(path), pending, ...(note ? { note } : {}) };
     this.chips.push(chip);
     return chip;
   }
@@ -287,7 +290,7 @@ export class Composer {
         : thumbnail(`chip-${i}`, ch, THUMB.w, THUMB.h, c);
       this.drawn.push(ch.pending ? "spinner" : thumb ? "thumbnail" : "file");
       if (thumb) {
-        return div().relative().flex_none().child(thumb.tooltip(ch.pending ? "Attaching…" : ch.label))
+        return div().relative().flex_none().child(thumb.tooltip(ch.pending ? ch.note ?? "Attaching…" : ch.label))
           .child(x.absolute().top(4).right(4).p(1).bg(t.raised).border_1().border_color(t.border).text_color(t.muted));
       }
       return fileChip(`chip-${i}`, ch.label, t).pr(6).bg(t.raised).child(x);

@@ -17,7 +17,9 @@ export function openChatPeek(addr) {
   run("overlay.close", { id: "terminal-peek" }); // a Rust peek open meanwhile
   if (shown) closeOverlay(shown);
   const provider = t.labels["herdr-chat.provider"];
-  shown = openOverlay({ mod: "chat", kind: "dialog", width: 0.8, height: 0.8, props: { chat: t.labels["herdr-chat.chat"], peek: addr, ...(provider ? { provider } : {}) } });
+  // A host on another machine ("<machine>/t7"): the chat connects to it there (the chat mod's machine.js).
+  const machine = String(addr).includes("/") ? String(addr).split("/")[0] : null;
+  shown = openOverlay({ mod: "chat", kind: "dialog", width: 0.8, height: 0.8, props: { chat: t.labels["herdr-chat.chat"], peek: addr, ...(provider ? { provider } : {}), ...(machine ? { machine } : {}) } });
   return true;
 }
 
