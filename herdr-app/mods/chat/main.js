@@ -31,7 +31,7 @@ import { v_flex, h_flex, Popup } from "gpui-base";
 import { agents, appHome, closeOverlay, readTextFile, focused, hc, home, nextCommand, notify, openOverlay, panes, props, run, settings, setShared, shared, spaces, terminals, theme, updates, window as appWindow } from "herdr";
 import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
-import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
+import { SEND_ACTIONS, SHORTCUTS, actionName, enterAction, errors as keyErrors, keyHint, loadShortcuts, sendKeyName, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
@@ -930,8 +930,10 @@ export default class HerdrChat extends View {
     this.composer.focus();
   }
 
-  // `mode`: "auto" (Enter: steers while the agent works) or "followUp" (Alt+Enter: after this run).
-  // A follow-up taken out of its lane for editing goes back to it on Enter (its lane never changes implicitly).
+  // `mode`: "auto" (the `steer` key, Enter: steers while the agent works), "followUp" (Alt+Enter: after this
+  // run) or "steer" (the `steerNow` key: a steer the person picked, which an agent that can takes at once,
+  // stopping its current step). A follow-up taken out of its lane for editing goes back to it on the `steer`
+  // key (its lane never changes implicitly).
   send(cx, mode = "auto") {
     // A pasted image still being saved has no file to send yet: the message waits for it, as typed.
     if (this.composer.chips.some((c) => !c.path)) return this.flash("Attaching the pasted image…", cx);
@@ -1202,6 +1204,7 @@ export default class HerdrChat extends View {
     switch (a) {
       case "steer": return this.send(cx);
       case "followUp": return this.send(cx, "followUp");
+      case "steerNow": return this.send(cx, "steer");
       case "model": return toggle("model", () => this.openModelPicker(cx));
       case "effort":
         if (!this.hasThinking()) return this.flash(`${this.providerName()} has no thinking levels for this model`, cx);
@@ -1269,7 +1272,10 @@ export default class HerdrChat extends View {
       return this.fire("queue_edit", { message: id }, cx, (d, cx) => {
         this.toComposer(d?.text ?? "", (d?.images ?? []).map((path) => ({ path })));
         this.editingQueued = { lane };
-        const k = chordOf("steer") === "enter" || !chordOf("steer") ? "Enter" : keyHint("steer");
+        // The key that sends it back to its lane: Enter when Enter does that, else the lane's own key.
+        const enter = enterAction();
+        const back = lane === "followUp" ? ["steer", "followUp"] : ["steer", "steerNow"];
+        const k = (back.includes(enter) ? "Enter" : back.map(sendKeyName).find(Boolean)) ?? "Enter";
         this.flash(lane === "followUp" ? `Editing a follow-up: ${k} queues it again` : `Editing a steer: ${k} steers with it`, cx);
         this.debug.mark();
       });
@@ -2365,11 +2371,14 @@ export default class HerdrChat extends View {
         onOutside: (cx) => this.outside(cx), keys: (name) => this.slashKey(name) });
     const working = this.store.working();
     const footer = footerControls(this, t, { width: this.colW() - 50 });
-    const keyName = (a, plain) => (chordOf(a) === "enter" ? plain : keyHint(a));
-    const sendKey = keyName("steer", "Enter");
-    const followKey = keyName("followUp", null);
+    // The sending keys, the one on Enter first (KEYS.md: the person may give Enter to follow-ups).
+    const enter = enterAction();
+    const sends = enter ? [enter, ...SEND_ACTIONS.filter((a) => a !== enter)] : SEND_ACTIONS;
+    const steers = s.capabilities?.steer !== false;
+    const doing = { steer: steers ? "steers" : "queues", followUp: "after this run", steerNow: steers ? "steers now" : "queues" };
+    const sendKey = sends.map(sendKeyName).find(Boolean) ?? null;
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
-      ? [sendKey && `${sendKey} ${s.capabilities?.steer === false ? "queues" : "steers"}`, followKey && `${followKey} after this run`, "Esc stops"].filter(Boolean).join(" · ")
+      ? [...sends.map((a) => sendKeyName(a) && `${sendKeyName(a)} ${doing[a]}`), "Esc stops"].filter(Boolean).join(" · ")
       : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
     const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx) }))
       .anchor("bottom_left").w_full()
