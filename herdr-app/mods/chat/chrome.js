@@ -1,12 +1,12 @@
 // What sits around the composer (visual-v2.md §1, §4): the footer row's
-// controls (model and thinking chips, the context meter, the usage limits,
+// controls (model and thinking chips, the context meter, what runs in the background, the usage limits,
 // extension status chips with their "+N" popover), the widget trays, the queue
 // lanes, the plan strip, and the empty state's title.
 // Extension-agnostic: statuses and widgets are shown by key, as sent.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover } from "gpui-base";
-import { MOD, alpha, count, icon, money, providerIcon, resetTime, spans, spansText } from "./util.js";
+import { MOD, alpha, count, icon, money, plural, providerIcon, resetTime, spans, spansText, spinner } from "./util.js";
 import { withKey } from "./shortcuts.js";
 import { planProgress, planSteps } from "./cards.js";
 
@@ -125,8 +125,18 @@ export function footerControls(v, t, { width }) {
       .when(cost != null, (e) => e.child(div().text_size(11.5).text_color(t.dim).child(money(cost)))));
     drawn.push("context", ...(cost != null ? ["cost"] : []));
   }
+  // What the agent still runs in the background (protocol.md v3.13): a spinner and "2 in background", the
+  // titles in the tooltip; a click opens each task beside the chat (main.js openBackground).
+  const bg = s.background ?? [];
+  if (bg.length) {
+    const tip = [`${plural(bg.length, "task")} in the background · click to watch them beside the chat`, ...bg.map((b) => `• ${b.title}`)].join("\n");
+    left.push(chipEl("chip-background", t, { tip, onClick: (_e, cx) => v.control("chip:background", cx) }).when(small, (e) => e.px(6))
+      .child(spinner(12)).when(!small, (e) => e.child(div().text_size(11.5).child(`${bg.length} in background`))));
+    drawn.push("background");
+  }
   // The chips before the limits, their width estimated (a chip added before them adds its own).
-  const chipsW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0);
+  const chipsW = 20 + Math.min(name.length * 6.8, tier === "md" ? 120 : 180) + 46 + (thinkingChip ? 80 : 0) + (modes.length ? (tier === "md" ? 80 : 100) : 0) + (u ? (cost != null ? 90 : 50) : 0)
+    + (bg.length ? (small ? 28 : 112) : 0);
   // The account's usage limits (a subscription's windows, as the agent reports them: protocol.md
   // v3.11), those not reset yet. The full tier only, as many as fit after the chips before them
   // (fitLimits): they go before the cost and the context. Coloured by the most used window (always

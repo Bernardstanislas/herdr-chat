@@ -38,6 +38,10 @@ https://github.com/user-attachments/assets/cefe4c53-19f6-4c3b-8188-f8480f4c2816
   each starts over in the tooltip. Pi, Antigravity, omp and Devin report
   none, so they show none. They come with the agent's responses, so a new
   chat shows them after its first answer.
+- **Background tasks** - what Claude Code runs in the background (a
+  command started with `run_in_background`, an async sub-agent) shows under
+  the composer as "N in background". A click opens each one live beside the
+  chat: a command's output, or the sub-agent's transcript.
 - **Slash commands and skills** - your commands, prompt templates and
   skills, plus the built-ins (`/model`, `/compact`, `/resume`, `/fork`,
   `/tui`…). A skill becomes a pill in your message.

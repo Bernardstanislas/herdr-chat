@@ -17,7 +17,7 @@
 //   · scroll:up|down · scroll:by:<dy> (the timeline by dy layout px: a wheel event of dy × the UI zoom pt) · hover:<itemId> · svghover:<itemId>:<k> (a diagram's ⤢ hint) · key:<k> · drop:<paths> · clear · type:<text>
 //   · wheel:<dy> (the open menu or picker, as the mouse wheel does) · outside (a press outside it)
 //   · shortcut:<action> (keys.default.json's actions, as their keys do)
-//   controls: chip:model|thinking|permission, latest, send, stop, restart,
+//   controls: chip:model|thinking|permission|background, latest, send, stop, restart,
 //   dialog:submit|cancel|choice:<id>|reason:<text>|other:<q>:<text>,
 //   picker:<n>, picker:scope:<n> (its scope tabs: /resume's folder/all, /model's accounts), copy:<itemId>, edit:<itemId>, open:<itemId>, enlarge:<itemId>:<k> (the viewer: viewer.js, its own viewer:… commands),
 //   enlarge:chip:<i>, chip-x:<i> (a composer image chip's thumbnail and ✕),
@@ -373,6 +373,7 @@ export default class HerdrChat extends View {
       if (this.redirectFocus(cx)) changed = true;
     }
     if (shown) this.markSeen(me, cx);
+    this.backgroundTick();
     if (this.sub && this.subKey() !== this.lastSubKey) { this.lastSubKey = this.subKey(); changed = true; } // the header bar
     // The hand-off's terminal (in its dialog): finished, back to the chat (the
     // host resumes the agent by itself).
@@ -1739,6 +1740,7 @@ export default class HerdrChat extends View {
       case "chip:model": return this.openModelPicker(cx);
       case "chip:thinking": return this.openThinkingPicker(cx);
       case "chip:permission": return this.openModePicker(cx);
+      case "chip:background": return this.openBackground(cx);
       case "handoff:return": return this.returnToChat(cx);
       case "handoff:show": return this.showHandoff(cx);
       case "handoff:close": return this.closeTui(cx);
@@ -2114,6 +2116,63 @@ export default class HerdrChat extends View {
     });
   }
 
+  // ---- background tasks (protocol.md v3.13) ---------------------------------------
+
+  // The chip's click: each task the agent runs in the background in a chat-task pane beside the chat, the
+  // first right of it, the next ones under the one before (a column at its right). A task already open isn't
+  // opened again; with all of them open, the first one gets the focus.
+  openBackground(cx) {
+    const me = this.myPane();
+    const tasks = this.store.state.background ?? [];
+    if (this.bgOpening || !me || !tasks.length) return;
+    this.bgOpening = true;
+    const machine = props()?.machine ?? null;
+    const open = async () => modPanes(await readDoc(), "chat-task")
+      .filter((x) => x.props?.chat === this.chat && panes().some((p) => p.pane === x.pane));
+    cx.spawn(async (cx) => {
+      try {
+        const opened = await open();
+        for (const x of opened) setShared(`herdr-chat.background-pane.${x.props.task}`, x.pane);
+        const have = new Set(opened.map((x) => x.props.task));
+        const todo = tasks.filter((b) => !have.has(b.id));
+        if (!todo.length) {
+          if (opened[0]) run("pane.focus", { pane: opened[0].pane });
+          return;
+        }
+        let last = opened[opened.length - 1]?.pane ?? null;
+        for (const b of todo) {
+          const p = { chat: this.chat, task: b.id, kind: b.kind, title: b.title, file: b.file ?? null, machine };
+          run("pane.split", last ? { direction: "down", pane: last, mod: "chat-task", props: p } : { direction: "right", pane: me.pane, mod: "chat-task", props: p });
+          // The new pane's id comes with the layout document: wait for it, so the next one goes under it.
+          last = null;
+          for (let i = 0; i < 25 && !last; i++) {
+            await cx.sleep(200);
+            try { last = (await open()).find((x) => x.props.task === b.id)?.pane ?? null; } catch {}
+          }
+          if (!last) {
+            this.log(`background: the pane of task ${b.id} didn't show in the layout document`);
+            break;
+          }
+          setShared(`herdr-chat.background-pane.${b.id}`, last);
+        }
+        this.log(`background: opened ${todo.length} of ${tasks.length} task(s) beside the chat`);
+      } catch (e) {
+        this.log(`background: ${message(e)}`);
+      } finally {
+        this.bgOpening = false;
+      }
+    });
+  }
+
+  // The ids still in the background, for the chat-task panes (running or finished): written when they change.
+  backgroundTick() {
+    const ids = (this.store.state.background ?? []).map((b) => b.id);
+    const key = ids.join(",");
+    if (key === this.bgShared) return;
+    this.bgShared = key;
+    setShared(`herdr-chat.background.${this.chat}`, ids);
+  }
+
   // The bar on top of a sub-agent's chat, as the peek mod draws it: who, how it's doing, from whom.
   subBar(t) {
     const k = this.subTerm();
@@ -2198,7 +2257,7 @@ export default class HerdrChat extends View {
         ...(r.footer ? { footer: r.footer } : {}), ...(r.kind === "item" ? { item: r.item.kind } : {}) })),
       activity: this.activity(), lastCopy: this.lastCopy ?? null,
       codeViews: [...this.codeViews.keys()], codeBlocks: [...this.codeSel].map(([key, v]) => ({ key, linesW: Math.round(v.linesW), viewW: Math.round(v.viewW), sel: v.sel, focused: Boolean(v.focus?.is_focused?.()) })), lastOpen: this.lastOpen ?? null, editorTerm: this.editorTerm ?? null,
-      statusesShown: this.visibleStatuses().map((x) => x.key), statusesHidden: this.prefs.hiddenStatuses, footerChips: this.footerChips ?? null, footerLimits: this.footerLimits ?? null, branch: this.branchShown ?? null,
+      statusesShown: this.visibleStatuses().map((x) => x.key), statusesHidden: this.prefs.hiddenStatuses, footerChips: this.footerChips ?? null, footerLimits: this.footerLimits ?? null, background: (this.store.state.background ?? []).map((b) => b.id), branch: this.branchShown ?? null,
       update: { ...this.updater.dump(this.conn.welcome), healing: this.healing ?? null },
       widgetsOpen: this.prefs.widgetsOpen, themeSent: Boolean(this.themeSent), themeOk: this.themeOk ?? null,
       enlarged: this.enlarged ?? null, svgHover: this.svgHover ?? null, svgSizes: Object.fromEntries(this.svgSizes),
