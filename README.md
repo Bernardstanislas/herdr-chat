@@ -155,6 +155,13 @@ another URL with GitHub's release JSON. `cost: false` hides the cost, both
 next to the context meter and under each answer (the context and tokens
 stay). `limits: false` hides the usage limits under the composer.
 
+Claude Code chats start in the mode of your `permissions.defaultMode`. To
+start chats in another one, set `HERDR_CHAT_CLAUDE_MODE` in `claude.env`
+(for example `"bypassPermissions"`: naming Bypass there also offers it in the
+mode picker). In Bypass the chat never shows a permission card: it allows the
+few checks Claude Code still asks about in that mode. Questions and plan
+approval still ask.
+
 ## Limitations
 
 - **This computer only.** Chats run on this computer only: in another machine's space,

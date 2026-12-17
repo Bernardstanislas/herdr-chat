@@ -2,6 +2,9 @@
 // plan approval, and an ask the CLI withdraws.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { idle } from "./harness.ts";
 import { startClaude } from "../fake-claude/host.ts";
 
@@ -61,6 +64,56 @@ test("claude: permission card shows the tool; allow once, always (no second ask)
     h.artifact("claude-permissions");
   } finally {
     await h.stop();
+  }
+});
+
+test("claude: in Bypass the host answers the CLI's own permission checks itself; other modes still ask", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pich-claude-bypass-asks-")));
+  mkdirSync(join(dir, "claude-config"), { recursive: true });
+  writeFileSync(join(dir, "claude-config", "settings.json"), JSON.stringify({ permissions: { defaultMode: "bypassPermissions" } }));
+  const risky = { tool: "Bash", ask: "always", decisionReason: "Dangerous rm operation not ruled out", input: { command: "rm -rf \"$DIR\"/build", description: "Clean" }, result: { content: "" } };
+  const h = await startClaude({ name: "claude-bypass-asks", speed: 4, dir, scenario: { turns: [{ match: "clean", steps: [risky, { text: "Cleaned in {mode}." }] }] } });
+  try {
+    const c = h.client;
+    await c.waitFor((x) => idle(x) && x.state.permissionMode === "bypassPermissions", 10_000);
+    await c.req("send", { text: "clean up" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Cleaned in bypassPermissions."), 5000, "ran without a card");
+    assert.ok(!c.records.some((r) => JSON.stringify(r).includes('"method":"permission"')), "no permission card was shown");
+    assert.equal(c.items.find((i) => i.kind === "tool").status, "done");
+    const answer = h.inputs().filter((r) => r.type === "control_response").at(-1).response.response;
+    assert.equal(answer.behavior, "allow");
+    assert.equal(answer.updatedInput.command, "rm -rf \"$DIR\"/build");
+    // Out of Bypass, the same check is a card again.
+    await c.req("set_permission_mode", { mode: "acceptEdits" });
+    await c.req("send", { text: "clean up again" });
+    await c.waitFor((x) => x.state.dialog?.method === "permission", 5000, "permission card");
+    await c.req("dialog_answer", { dialog: c.state.dialog.id, choice: "allow" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Cleaned in acceptEdits."), 5000);
+  } finally {
+    await h.stop();
+  }
+});
+
+test("claude: HERDR_CHAT_CLAUDE_MODE picks the mode a chat starts in, and naming Bypass there opts in to it", async () => {
+  const h = await startClaude({ name: "claude-mode-env", speed: 4, env: { HERDR_CHAT_CLAUDE_MODE: "bypassPermissions" }, scenario: { default: [{ text: "mode={mode}" }] } });
+  try {
+    const c = h.client;
+    await c.waitFor((x) => idle(x) && x.state.permissionMode, 10_000);
+    assert.equal(c.state.permissionMode, "bypassPermissions");
+    assert.ok(c.state.capabilities.permissionModes.some((m: any) => m.id === "bypassPermissions"));
+    const argv: string[] = h.inputs()[0].argv;
+    assert.equal(argv[argv.indexOf("--permission-mode") + 1], "bypassPermissions");
+    assert.ok(argv.includes("--allow-dangerously-skip-permissions"));
+  } finally {
+    await h.stop();
+  }
+  const plan = await startClaude({ name: "claude-mode-env-plan", speed: 4, env: { HERDR_CHAT_CLAUDE_MODE: "plan" }, scenario: { default: [{ text: "mode={mode}" }] } });
+  try {
+    await plan.client.waitFor((x) => idle(x) && x.state.permissionMode, 10_000);
+    assert.equal(plan.client.state.permissionMode, "plan");
+    assert.ok(!plan.client.state.capabilities.permissionModes.some((m: any) => m.id === "bypassPermissions"));
+  } finally {
+    await plan.stop();
   }
 });
 

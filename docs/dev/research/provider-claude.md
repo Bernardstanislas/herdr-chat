@@ -240,9 +240,10 @@ That is `main.jsonl:50`, with all fields at `sdk.d.ts:5061-5121`. The answer:
 **Permission modes.**
 - The values are `default | acceptEdits | plan | auto | dontAsk | bypassPermissions` (`sdk.d.ts:2586`). *help* lists `manual` where the SDK has `default`, and `default` worked (`main.jsonl:13`).
 - Change it live with `control set_permission_mode {mode}` → `{mode}` plus `system/status {permissionMode}` (`main.jsonl:253-254`).
-- `bypassPermissions` needs `--allow-dangerously-skip-permissions` at launch (`sdk.d.ts` doc on `set_permission_mode`). The chat passes it, and offers Bypass, only when the user's `permissions.defaultMode` is bypass (or their `claude.args` carry the flag) and `permissions.disableBypassPermissionsMode` isn't `"disable"`.
+- `bypassPermissions` needs `--allow-dangerously-skip-permissions` at launch (`sdk.d.ts` doc on `set_permission_mode`). The chat passes it, and offers Bypass, only when the user's `permissions.defaultMode` (or `HERDR_CHAT_CLAUDE_MODE`, the chat's own start mode) is bypass, or their `claude.args` carry the flag, and `permissions.disableBypassPermissionsMode` isn't `"disable"`.
 - `dontAsk` never prompts.
 - Some asks always come through, even under bypass: AskUserQuestion, and MCP tools marked `requiresUserInteraction` ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)).
+- Under bypass the CLI also still sends `can_use_tool` for a few safety checks it won't skip, with a `decision_reason` such as "Dangerous rm operation not ruled out" (a Bash command it can't parse for certain). `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS` doesn't silence them once a prompt tool handles asks. The chat answers those itself (allow) while the mode is bypass: the person chose no prompts. AskUserQuestion and ExitPlanMode still show.
 - The user's settings may default to `auto`: the TUI opened with "auto mode on". So **pass `--permission-mode` explicitly**.
 
 **AskUserQuestion** arrives as `can_use_tool` with `tool_name:"AskUserQuestion"` (`extra.jsonl:326`). Answer `allow` with `updatedInput: {questions, answers:{[question]: label | labels | free text}}` (`extra.jsonl:327`). The `select` ask covers it, with an "Other" text field.

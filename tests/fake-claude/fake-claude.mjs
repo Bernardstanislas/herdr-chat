@@ -269,7 +269,8 @@ function foldSteers(ctx) {
 }
 
 async function permission(name, input, id, step) {
-  if (step.ask === false || (step.ask === undefined && !["Bash", "Write", "Edit", "WebFetch", "WebSearch"].includes(name)) || ["bypassPermissions", "dontAsk"].includes(permissionMode)) return { behavior: "allow", source: "config" };
+  // "ask": "always": a check the CLI makes in every mode, bypass too ("Dangerous rm operation not ruled out").
+  if (step.ask !== "always" && (step.ask === false || (step.ask === undefined && !["Bash", "Write", "Edit", "WebFetch", "WebSearch"].includes(name)) || ["bypassPermissions", "dontAsk"].includes(permissionMode))) return { behavior: "allow", source: "config" };
   if (permissionMode === "acceptEdits" && ["Write", "Edit"].includes(name)) return { behavior: "allow", source: "mode" };
   if (allowRules.has(name) || allowRules.has(`${name}(${input.command ?? ""})`)) return { behavior: "allow", source: "rule" };
   state("requires_action");

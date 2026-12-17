@@ -54,6 +54,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 - `{ "tool": "Bash", "input": {…}, "result": { "content", "is_error", "tool_use_result" } }`: a `tool_use`, then its result.
   - `"ask"`: ask for permission. The default is to ask for Bash, Write, Edit, WebFetch and WebSearch.
     - `acceptEdits` mode skips the ask for edits, and an "always" rule skips it for that exact command.
+    - `"ask": "always"`: it asks in every mode, bypass too, as the CLI does for the checks it won't skip ("Dangerous rm operation not ruled out").
     - A deny becomes an `is_error` result with the deny message and `non_execution_kind: "permission-rule"`.
   - `"withdrawAfterMs"`: the CLI withdraws the ask with `control_cancel_request`.
   - `"task": { "lines": [...], "everyMs" }`: a long Bash.
