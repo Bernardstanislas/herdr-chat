@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, extname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { imageSize } from "./imagesize.ts";
@@ -35,6 +36,67 @@ export function clipboardImage(path: string): Promise<string | null> {
   });
 }
 
+/**
+ * The files the clipboard holds (copied in a file manager, or a screenshot tool's file): their paths, [] when
+ * it holds none. macOS: its file URLs; Linux: its text/uri-list (wl-paste on Wayland, else xclip); Windows: none.
+ * Only regular files that exist here.
+ */
+export async function clipboardFiles(): Promise<string[]> {
+  let paths: string[] = [];
+  if (OS === "linux") paths = await linuxClipboardFiles();
+  else if (IS_MAC) paths = await macClipboardFiles();
+  return [...new Set(paths)].filter((p) => {
+    try {
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+const MAC_FILES = [
+  'set out to ""',
+  "try",
+  "  repeat with f in (the clipboard as list)",
+  "    try",
+  "      set out to out & POSIX path of (f as «class furl») & linefeed",
+  "    end try",
+  "  end repeat",
+  "end try",
+  'if out is "" then',
+  "  try",
+  "    set out to POSIX path of (the clipboard as «class furl»)",
+  "  end try",
+  "end if",
+  "return out",
+];
+
+function macClipboardFiles(): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile("osascript", MAC_FILES.flatMap((l) => ["-e", l]), { timeout: 10_000 }, (err, stdout) =>
+      resolve(err ? [] : String(stdout).split("\n").map((l) => l.trim()).filter(Boolean)));
+  });
+}
+
+async function linuxClipboardFiles(): Promise<string[]> {
+  const tools = [process.env.WAYLAND_DISPLAY && WL_PASTE, process.env.DISPLAY && XCLIP].filter((t): t is ClipboardTool => Boolean(t));
+  for (const tool of tools) {
+    const types = await output(tool.cmd, tool.listTypes);
+    if (!("bytes" in types)) continue;
+    if (!types.bytes.toString("utf8").split(/\s+/).includes("text/uri-list")) return [];
+    const list = await output(tool.cmd, tool.readUriList);
+    if (!("bytes" in list)) return [];
+    return list.bytes.toString("utf8").split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("file://")).map((l) => {
+      try {
+        return fileURLToPath(l);
+      } catch {
+        return "";
+      }
+    }).filter(Boolean);
+  }
+  return [];
+}
+
 type Output = { bytes: Buffer } | { missing: true } | { failed: true };
 
 /** A program's whole stdout as bytes; `missing` when it isn't installed. */
@@ -46,9 +108,9 @@ function output(cmd: string, args: string[]): Promise<Output> {
 }
 
 /** A clipboard tool: how it lists the clipboard's types, and how it reads the PNG. */
-type ClipboardTool = { cmd: string; pkg: string; listTypes: string[]; readPng: string[] };
-const WL_PASTE: ClipboardTool = { cmd: "wl-paste", pkg: "wl-clipboard", listTypes: ["--list-types"], readPng: ["--no-newline", "--type", "image/png"] };
-const XCLIP: ClipboardTool = { cmd: "xclip", pkg: "xclip", listTypes: ["-selection", "clipboard", "-t", "TARGETS", "-o"], readPng: ["-selection", "clipboard", "-t", "image/png", "-o"] };
+type ClipboardTool = { cmd: string; pkg: string; listTypes: string[]; readPng: string[]; readUriList: string[] };
+const WL_PASTE: ClipboardTool = { cmd: "wl-paste", pkg: "wl-clipboard", listTypes: ["--list-types"], readPng: ["--no-newline", "--type", "image/png"], readUriList: ["--no-newline", "--type", "text/uri-list"] };
+const XCLIP: ClipboardTool = { cmd: "xclip", pkg: "xclip", listTypes: ["-selection", "clipboard", "-t", "TARGETS", "-o"], readPng: ["-selection", "clipboard", "-t", "image/png", "-o"], readUriList: ["-selection", "clipboard", "-t", "text/uri-list", "-o"] };
 
 /**
  * Linux: the clipboard's PNG through wl-clipboard on Wayland, else xclip on X11

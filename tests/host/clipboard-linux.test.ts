@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { deflateSync, crc32 } from "node:zlib";
 import { spawnSync } from "node:child_process";
-import { startHost, idle } from "./harness.ts";
+import { HOST_ENTRY, HOST_NODE, startHost, idle } from "./harness.ts";
 
 /** A w×h grayscale PNG, no dependencies. */
 function makePng(w: number, h: number): Buffer {
@@ -168,4 +168,37 @@ test("Linux shrink with the real ImageMagick: 2000 px on the long edge, aspect k
   } finally {
     await h.stop();
   }
+});
+
+// `herdr-chat-host clipboard`: this machine's clipboard for a chat whose host runs on another machine
+// (the chat mod sends what it gives there): the files it holds, else its image, else neither.
+test("clipboard command on Linux: copied files first (text/uri-list, existing files only), else the PNG, else nothing", { skip: POSIX_ONLY }, () => {
+  const bin = binDir();
+  const dir = mkdtempSync(join(tmpdir(), "herdr-chat-clip-"));
+  // A wl-paste that answers by type: dir/types for --list-types, dir/<type with / as _> for --type <type>.
+  writeFileSync(join(bin, "wl-paste"), `#!/bin/sh\nfor a; do last=$a; done\n[ "$1" = --list-types ] && exec /bin/cat '${dir}/types'\nexec /bin/cat "${dir}/$(printf %s "$last" | /usr/bin/tr / _)"\n`, { mode: 0o755 });
+  const offer = (types: Record<string, Buffer | string>) => {
+    writeFileSync(join(dir, "types"), Object.keys(types).join("\n") + "\n");
+    for (const [t, data] of Object.entries(types)) writeFileSync(join(dir, t.replace("/", "_")), data);
+  };
+  const out = join(dir, "out");
+  const clip = () => {
+    const r = spawnSync(HOST_NODE, [HOST_ENTRY, "clipboard", "--out", out], { encoding: "utf8", env: { PATH: bin, HOME: dir, HERDR_CHAT_PLATFORM: "linux", WAYLAND_DISPLAY: "wayland-test" } });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const a = join(dir, "notes one.txt");
+  const b = join(dir, "shot.png");
+  writeFileSync(a, "hello");
+  writeFileSync(b, makePng(3, 2));
+  offer({ "text/uri-list": `file://${encodeURI(a)}\r\nfile://${dir}/gone.txt\r\nfile://${encodeURI(b)}\r\n`, "image/png": makePng(5, 5) });
+  assert.deepEqual(clip(), { files: [a, b], image: null }, "the files, not the image; a missing file left out");
+  const png = makePng(4, 3);
+  offer({ "text/plain": "just text", "image/png": png });
+  const got = clip();
+  assert.deepEqual(got.files, []);
+  assert.match(got.image, new RegExp(`^${out}/paste-.*\\.png$`));
+  assert.deepEqual(readFileSync(got.image), png);
+  offer({ "text/plain": "just text" });
+  assert.deepEqual(clip(), { files: [], image: null });
 });
