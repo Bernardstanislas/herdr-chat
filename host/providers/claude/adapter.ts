@@ -14,6 +14,7 @@ import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, re
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, ModelInfo,
   AgentCommand, AgentModel, SessionSource, UsageInfo, Prompt, Disposition, PermissionMode, PermissionChoice, ForkPoint, Question,
+  BackgroundTask,
 } from "../types.ts";
 import { CLAUDE_TOOLS } from "./tools.ts";
 import { asSent } from "./skills.ts";
@@ -54,6 +55,15 @@ const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(r
 const OPUSPLAN = "opusplan";
 
 type PendingAsk = { requestId: string; kind: "permission" | "plan" | "questions"; request: Rec };
+/** A task of the CLI (`task_started`) until it ends; `ended`: its tool call returned, so it runs in the background. */
+type Task = BackgroundTask & { ended: boolean };
+
+/** The tools that stop a background task by its id. */
+const TASK_STOPPERS = new Set(["KillShell", "KillBash", "TaskStop"]);
+/** A tool result that left its task running: `Command running in background with ID: X`, `moved to the background (ID: X)`, `agentId: X`. */
+const SHELL_BACKGROUND = /(?:running in (?:the )?background with ID|moved to the background \(ID)[:\s]+([\w-]+)/i;
+const AGENT_ID = /\bagentId: ([\w-]+)/;
+const OUTPUT_FILE = /Output is being written to:?\s+(\S+?)\.?(?:\s|$)/;
 
 export class ClaudeAdapter implements ProviderAdapter {
   readonly id = "claude";
@@ -87,6 +97,12 @@ export class ClaudeAdapter implements ProviderAdapter {
   private costBase = 0;
   private asks = new Map<string, PendingAsk>();
   private tasks = new Map<string, { callId: string; name: string; timer: NodeJS.Timeout }>();
+  /** Every task the CLI started and hasn't ended, by task id; those whose call returned are the background (`background` event). */
+  private bgTasks = new Map<string, Task>();
+  /** The background list as last emitted (JSON), to emit only changes. */
+  private bgSent = "[]";
+  /** Tasks that ended (the latest 200), so a result that names one after its end doesn't bring it back. */
+  private bgDone = new Set<string>();
   /** The polled output a Bash card shows, by call id, until the tool ends. */
   private liveOutput = new Map<string, string>();
   private lastRecordAt = Date.now();
@@ -293,6 +309,9 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   private stopTimers(): void {
     this.endSessionState();
+    // The CLI's background tasks are its children: they end with it.
+    this.bgTasks.clear();
+    this.emitBackground();
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     if (this.compactWaiter) {
@@ -409,6 +428,7 @@ export class ClaudeAdapter implements ProviderAdapter {
   private forward(ev: NormalizedEvent): void {
     if (ev.type === "tool_ended") {
       this.stopTask(ev.callId);
+      this.taskCallEnded(ev);
       const live = this.liveOutput.get(ev.callId);
       this.liveOutput.delete(ev.callId);
       // An interrupted Bash ends with only the CLI's rejection: keep the output the card showed above it, as Pi and Codex do.
@@ -449,6 +469,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
       case "task_started":
         if (rec.task_type === "local_bash" && typeof rec.tool_use_id === "string" && typeof rec.task_id === "string") this.pollTask(rec.task_id, rec.tool_use_id);
+        if (typeof rec.task_id === "string") this.taskStarted(rec);
         return;
       case "task_notification":
       case "task_updated": {
@@ -457,10 +478,84 @@ export class ClaudeAdapter implements ProviderAdapter {
           const t = this.tasks.get(rec.task_id);
           if (t) clearInterval(t.timer);
           this.tasks.delete(rec.task_id);
+          if (this.taskDone(rec.task_id)) this.emitBackground();
         }
         return;
       }
     }
+  }
+
+  // ---------------------------------------------------------------- background tasks
+
+  /**
+   * A task the CLI started (`task_started`): a Bash past ~3 s or started in the background, an Agent.
+   * It is in the background once its tool call has returned while it still runs (taskCallEnded).
+   */
+  private taskStarted(rec: Rec): void {
+    const id = String(rec.task_id);
+    if (this.bgTasks.has(id)) return;
+    const agent = rec.task_type === "local_agent";
+    const callId = typeof rec.tool_use_id === "string" ? rec.tool_use_id : null;
+    const title = typeof rec.description === "string" && rec.description.trim() ? rec.description.trim() : agent ? "Sub-agent" : "Shell command";
+    this.bgTasks.set(id, { id, kind: agent ? "agent" : "shell", title, callId, file: agent ? this.agentTranscript(id) : null, ended: false });
+  }
+
+  /**
+   * A tool call returned. A task it started that the result says goes on (a shell's "running in background
+   * with ID", a Bash "moved to the background", an async Agent's launch) is in the background now, with the
+   * shell's output file when the result names it; any other task of the call ended with it. A KillShell /
+   * TaskStop that worked ends the task it names, in case no `task_notification` follows.
+   */
+  private taskCallEnded(ev: { callId: string; name: string; args?: unknown; isError: boolean; output: string; result?: unknown }): void {
+    let changed = false;
+    const out = ev.output ?? "";
+    const r: Rec = ev.result && typeof ev.result === "object" ? (ev.result as Rec) : {};
+    const shell = SHELL_BACKGROUND.exec(out);
+    const async = r.isAsync === true || r.status === "async_launched" || /Async agent launched/i.test(out);
+    const id = ev.isError ? null
+      : typeof r.backgroundTaskId === "string" ? r.backgroundTaskId
+      : shell ? shell[1]!
+      : async ? (typeof r.agentId === "string" ? r.agentId : AGENT_ID.exec(out)?.[1] ?? null)
+      : null;
+    if (id && !this.bgTasks.has(id) && !this.bgDone.has(id)) { // a CLI that sent no task_started for it
+      const agent = !shell && typeof r.backgroundTaskId !== "string";
+      const args: Rec = ev.args && typeof ev.args === "object" ? (ev.args as Rec) : {};
+      const title = String(args.description ?? (agent ? "Sub-agent" : args.command ?? "Shell command")).split("\n")[0]!.slice(0, 200);
+      this.bgTasks.set(id, { id, kind: agent ? "agent" : "shell", title, callId: ev.callId, file: agent ? this.agentTranscript(id) : null, ended: false });
+    }
+    for (const t of [...this.bgTasks.values()]) {
+      if (t.id === id) {
+        if (!t.ended) { t.ended = true; changed = true; }
+        const file = t.kind === "shell" ? OUTPUT_FILE.exec(out)?.[1] ?? null : null;
+        if (file && t.file !== file) { t.file = file; changed = true; }
+      } else if (t.callId === ev.callId && !t.ended) this.bgTasks.delete(t.id); // it ran in the foreground and ended with its call
+    }
+    if (TASK_STOPPERS.has(ev.name) && !ev.isError) {
+      const args = JSON.stringify(ev.args ?? {});
+      for (const t of [...this.bgTasks.values()]) if (args.includes(t.id)) { this.taskDone(t.id); changed = true; }
+    }
+    if (changed) this.emitBackground();
+  }
+
+  /** A task that ended: out of the list, and never taken for a new one when its call's result comes after. */
+  private taskDone(id: string): boolean {
+    this.bgDone.add(id);
+    if (this.bgDone.size > 200) this.bgDone.delete(this.bgDone.values().next().value!);
+    return this.bgTasks.delete(id);
+  }
+
+  /** A sub-agent's transcript: `<session>/subagents/agent-<id>.jsonl` beside the session's own. */
+  private agentTranscript(id: string): string | null {
+    return this.file && /\.jsonl$/.test(this.file) && /^[\w-]+$/.test(id) ? `${this.file.slice(0, -6)}/subagents/agent-${id}.jsonl` : null;
+  }
+
+  /** The `background` event, when the list (the tasks whose call returned) changed. */
+  private emitBackground(): void {
+    const tasks: BackgroundTask[] = [...this.bgTasks.values()].filter((t) => t.ended).map(({ ended: _, ...t }) => t);
+    const key = JSON.stringify(tasks);
+    if (key === this.bgSent) return;
+    this.bgSent = key;
+    this.emit({ type: "background", tasks });
   }
 
   /** No bash output streams; a foreground Bash over ~3 s becomes a task whose output we poll. */

@@ -204,6 +204,8 @@ export type NormalizedEvent = Common &
     | { type: "notice"; level: NoticeItem["level"]; source: NoticeItem["source"]; text: string; once?: "run" }
     /** The account's usage limits, all of them as reported now (replaces the last report; [] = none). */
     | { type: "limits"; limits: UsageLimit[] }
+    /** What the agent still runs in the background, all of it as of now (replaces the last list; [] = nothing). */
+    | { type: "background"; tasks: BackgroundTask[] }
 
     // ---- session
     /** Omitted fields are unchanged. `file` is what the session lock and hand-off use. */
@@ -267,6 +269,13 @@ export type UsageInfo = { contextTokens: number | null; contextWindow: number | 
  * `id` is the agent's name for the window (tests, logs): the chat never reads it.
  */
 export type UsageLimit = { id: string; label: string; usedPercent: number; resetsAt: number | null };
+
+/**
+ * A task the agent runs in the background: its tool call has returned and the task goes on (a shell command
+ * started in the background, or moved there after its timeout; a sub-agent started without waiting for it).
+ * `file`: where it writes as it goes (a shell's output file, a sub-agent's transcript), when known.
+ */
+export type BackgroundTask = { id: string; kind: "shell" | "agent"; title: string; callId: string | null; file: string | null };
 
 /** Errors from commands. `agentExited`: the agent went away before answering (the exit is reported separately). */
 export class AgentError extends Error {

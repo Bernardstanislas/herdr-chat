@@ -167,6 +167,7 @@ type ChatState = {
   usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null;
            cost: number | null } | null;
   limits: { id: string; label: string; usedPercent: number; resetsAt: number | null }[] | null;  // v3.11
+  background: { id: string; kind: "shell" | "agent"; title: string; callId: string | null; file: string | null }[];  // v3.13
   queue: { steering: string[]; followUp: string[] };
   dialog: Dialog | null;         // the oldest open extension dialog; answer it to see the next
   dialogsPending: number;        // open dialogs, including `dialog`
@@ -780,3 +781,19 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.13: background tasks (additive)
+
+### ChatState
+
+```ts
+background: { id: string;          // the agent's id for the task
+              kind: "shell" | "agent";   // a shell command, or a sub-agent
+              title: string;       // its description, else its command
+              callId: string | null;     // the tool call that started it
+              file: string | null }[];   // where it writes as it goes: a shell's output file, a sub-agent's transcript
+```
+
+- **What it is.** What the agent still runs after the tool call that started it has returned, oldest first; `[]` when nothing. A `background` event carries the whole list each time it changes. An agent start (`Chat.start`) empties it, and so does the agent's exit: its background tasks are its children.
+  - Claude Code: a task (`system/task_started`) whose call returned saying it goes on: a Bash with `run_in_background` ("Command running in background with ID: …", `backgroundTaskId`), a Bash moved to the background after its timeout ("moved to the background (ID: …)"), an Agent launched async (`isAsync`, "Async agent launched"). A foreground task (a Bash over ~3 s, a sub-agent the turn waits for) ends with its call and is never listed. It leaves the list at its `task_notification` (or a `task_updated` to a final status), or a KillShell / TaskStop that names it. `file`: the output file the Bash result names; for a sub-agent, `<session without .jsonl>/subagents/agent-<id>.jsonl`.
+  - Pi, Codex and the ACP agents: none yet, always `[]`.
