@@ -62,7 +62,7 @@ These are refined after the Claude and Codex research.
 
 ### Commands (core → adapter)
 
-- `prompt {text, images, mode: auto|steer|followUp}`, `abort`, `answer {askId, value}`. The core holds follow-ups itself while a run is on (protocol v3.2), so an adapter sees `followUp` only in its own edge cases
+- `prompt {text, images, mode: auto|steer|followUp}` (`steer`: the person picked it, so an agent that can interrupt its current step does; `auto` steers without stopping anything), `abort`, `answer {askId, value}`. The core holds follow-ups itself while a run is on (protocol v3.2), so an adapter sees `followUp` only in its own edge cases
 - optional `canRemoveQueued(id)` / `removeQueued(id)`: take back a queued message the agent hasn't taken yet (Pi: clear and re-add; Claude Code: `cancel_async_message`; Codex: none)
 - `listModels`, `setModel`, `setThinking`, `compact`, `newSession`, `switchSession`, `setName`
 - `sessions: SessionSource`: where /resume's sessions come from. `{kind: "files", files(current, scope), describe(path)}` (Pi, Claude Code: the core reads and caches them, `host/sessions.ts`) or `{kind: "agent", list(scope)}` (Codex: `thread/list`, a page at a time). The core lists, searches (name, first message, folder) and marks each `here` the same way for every agent

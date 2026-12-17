@@ -161,6 +161,36 @@ test("claude: model, effort and permission mode switch live and reach the CLI", 
   }
 });
 
+test("claude: a steer the person picked (mode steer, a queued follow-up's Steer) stops the current step; Enter's auto joins at the next tool boundary", async () => {
+  const h = await startClaude({
+    name: "claude-steer-now", speed: 1,
+    scenario: { turns: [{ match: "Build", steps: [ticking(6, 300), { text: "Built. Also: {steers}" }] }] },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    await c.req("send", { text: "Build it" });
+    await c.waitFor((x) => x.items.some((i) => i.kind === "tool" && i.status === "running"), 5000);
+    await c.req("send", { text: "auto steer" });
+    await c.req("send", { text: "picked steer", mode: "steer" });
+    await c.req("send", { text: "moved later", mode: "followUp" });
+    await c.waitFor((x) => x.state.queue.followUp.length === 1, 2000, "held follow-up");
+    const id = c.state.queue.followUpIds[0];
+    await c.req("queue_move", { message: id, to: "steer" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => /^Built/.test(i.text ?? "")), 10_000, "done");
+    const prompts = h.inputs().filter((r) => r.type === "user");
+    const text = (r: any) => (typeof r.message.content === "string" ? r.message.content : r.message.content.map((b: any) => b.text ?? "").join(""));
+    assert.deepEqual(prompts.map((p) => [text(p), p.priority]), [
+      ["Build it", "next"],
+      ["auto steer", "next"],
+      ["picked steer", "now"],
+      ["moved later", "now"],
+    ]);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("claude: a user whose settings default to bypass starts in Bypass, launched allowing it; settings that disable bypass keep it out", async () => {
   const run = async (name: string, settings: object, args: string[] = [], initialize: object = {}) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), `pich-${name}-`)));
