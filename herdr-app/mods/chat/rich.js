@@ -9,6 +9,7 @@ import { appHome } from "herdr";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { alpha, codeLine, homeRel, icon, plural, spinner } from "./util.js";
 import { SPACE } from "./space.js";
+import { keepSel } from "./selection.js";
 
 export const CODE_CAP = 30; // lines shown before "Show all N lines"
 const RENDER_MAX = 600; // lines ever built for one block (the rest: copy it)
@@ -17,7 +18,7 @@ export const OUT_LINE_H = LINE_H - 1; // a tool's output (outputTail, codeview.j
 
 // `onLink(url, cx)`: a click on a link in it (the chat's openLink: a web page, or a local file in the editor).
 export function prose(id, text, onLink) {
-  const view = TextView.markdown(id, text).selectable(true);
+  const view = TextView.markdown(id, text).selectable(true).on_selection_change(keepSel(id)); // for ⌘C anywhere in the chat
   return onLink ? view.on_link_click((url, cx) => onLink(url, cx)) : view;
 }
 

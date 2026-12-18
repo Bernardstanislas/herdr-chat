@@ -33,6 +33,7 @@ import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
+import { SEL_COPY, textSel } from "./selection.js";
 import { Connection, NotTaken, readConfig, readRegistry, registeredHost, runsHost } from "./connection.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
@@ -1606,6 +1607,20 @@ export default class HerdrChat extends View {
     this.flash(`Copied ${text.length} character${text.length === 1 ? "" : "s"}`, cx);
   }
 
+  // ⌘C anywhere in the chat (selection.js textSel): the text selected in its prose, even with the keyboard
+  // in the composer. Text selected in the composer while it has the keyboard is the field's own copy (the
+  // key goes on to it). With nothing selected nothing happens: going on, the key reached the app's
+  // terminal.copy, an error with no terminal.
+  selCopy(cx) {
+    const r = this.composer.focused ? this.composer.ta.selected_range() : null;
+    if (r && r.start !== r.end) return cx.propagate();
+    const text = textSel.text;
+    if (!text) return;
+    cx.write_to_clipboard(text);
+    this.lastCopy = { id: `selection:${textSel.id}`, len: text.length, text: text.slice(0, 500) };
+    this.flash(`Copied ${text.length} character${text.length === 1 ? "" : "s"}`, cx);
+  }
+
   copy(id, text, cx) {
     cx.write_to_clipboard(text ?? "");
     this.copied = (text ?? "").length;
@@ -2391,6 +2406,7 @@ export default class HerdrChat extends View {
       .children(this.sub ? [this.subBar(t)] : [])
       .children(banner ? [div().flex_none().pt(10).child(this.column(div().child(banner)))] : []);
     for (const a of Object.keys(SHORTCUTS)) root = root.on_action(actionName(a), (_e, cx) => this.shortcut(a, cx));
+    root = root.on_action(SEL_COPY, (_e, cx) => this.selCopy(cx));
 
     if (empty) {
       // Startup notices (an extension's warning) don't end the empty state: they show under it.
