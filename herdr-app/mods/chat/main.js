@@ -1633,15 +1633,34 @@ export default class HerdrChat extends View {
     cx.notify();
   }
 
-  // An image or diagram, big, in a dialog over the window.
+  // An image or diagram, big, in a dialog over the window. The viewer shows only files under the app's
+  // folder: any other image (a screenshot dropped from elsewhere, a file the agent made) is shown from a
+  // copy the host makes among the chat's attachments (attach_image), made once per file.
   enlarge(path, size, cx) {
     const rel = homeRel(path, appHome());
-    if (!rel) return this.flash("Can't show a file outside the app's folder", cx);
+    if (!rel) return this.enlargeCopy(path, size, cx);
     const w = Math.min(1400, Math.max(320, (size?.w ?? 900) + 48));
     const h = Math.min(1000, Math.max(240, (size?.h ?? 600) + 80));
     this.enlarged = path;
     openOverlay({ mod: MOD, kind: "dialog", width: 0.85, height: 0.85, props: { viewer: { path: rel, w: size?.w ?? null, h: size?.h ?? null, want: [w, h] } } });
     this.debug.mark();
+  }
+
+  enlargeCopy(path, size, cx) {
+    const copies = (this.viewCopies ??= new Map()); // the file → its copy {path, size}
+    const known = copies.get(path);
+    if (known) return this.enlarge(known.path, known.size ?? size, cx);
+    if (this.conn.status !== "connected") return this.flash("Can't show a file outside the app's folder until the chat is connected", cx);
+    cx.spawn(async (cx) => {
+      try {
+        const d = await this.req("attach_image", { path }, cx);
+        if (!d?.path || !homeRel(d.path, appHome())) throw new Error("the copy isn't under the app's folder");
+        copies.set(path, { path: d.path, size: d.size ?? null });
+        this.enlarge(d.path, d.size ?? size, cx);
+      } catch (e) {
+        this.flash(`Can't show ${baseName(path)}: ${message(e)}`, cx);
+      }
+    });
   }
 
   // An SVG's natural size, from its viewBox / width / height (read once, off
