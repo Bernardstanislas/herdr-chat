@@ -59,6 +59,8 @@ const APP_READ_AFTER_ECHO = 380; // ms from seeing a label echo to just before t
 let VIEWS = 0;
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+// Clipboard text that could name copied files: a path, a file URL, or a file name with an extension (Finder's).
+const MAYBE_FILE = /^\s*(\/|~\/|file:\/\/)|^[^\n/]{1,255}\.[A-Za-z0-9]{1,8}\s*$/;
 
 // A model provider's name for the model picker's scope tabs: its id with the dashes
 // out. The agent names its providers (two Claude Code logins are two providers, so an
@@ -137,6 +139,8 @@ export default class HerdrChat extends View {
       placeholder: `Message ${PROVIDER_NAMES[this.provider ?? DEFAULT_PROVIDER] ?? "the agent"}…`,
       onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
       onPasteOther: (cx) => this.pasteImage(cx),
+      // Files on the clipboard are attached, not pasted as their name (pasteFiles).
+      onPaste: (text, cx) => this.pasteFiles(text, cx),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
       // A paste still being saved has no file yet: pasteImage detaches the one that comes.
       onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
@@ -1034,6 +1038,53 @@ export default class HerdrChat extends View {
       if (!d?.path) throw new Error("The clipboard has no image");
       return d;
     }), cx);
+  }
+
+  // A paste of files copied in a file manager or by a screenshot tool: the clipboard's text is their
+  // name or path, which the field would paste. When the text could be that (MAYBE_FILE), or there is
+  // none, the host names the clipboard's files (clipboard_files), attached as a drop's are; without
+  // files, the text is pasted, else the clipboard's image. Any other text is the field's at once.
+  // A chip spins where they go from the keypress on (at once with no text or an image's name, else
+  // after 200 ms: a path pasted as text flashes none); taken away meanwhile, the paste is dropped.
+  pasteFiles(text, cx) {
+    if (text && !MAYBE_FILE.test(text)) return false;
+    const chips = () => this.composer.chips; // a send replaces the array
+    const wait = { path: null, size: null, label: "Pasted image", pending: true };
+    const show = (cx) => {
+      if (wait.settled) return;
+      wait.shown = true;
+      chips().push(wait);
+      this.debug.mark();
+      cx.notify();
+    };
+    if (text && !IMAGE.test(text.trim())) cx.timer.after(200, show);
+    else show(cx);
+    // The waiting chip goes; what `add` adds takes its place.
+    const settle = (add) => {
+      wait.settled = true;
+      const i = chips().indexOf(wait);
+      if (i >= 0) chips().splice(i, 1);
+      if (!add) return;
+      const n = chips().length;
+      add();
+      if (i >= 0) chips().splice(i, 0, ...chips().splice(n));
+    };
+    this.composer.focus();
+    cx.spawn(async (cx) => {
+      let files = [];
+      try {
+        files = (await this.req("clipboard_files", {}, cx))?.files ?? [];
+      } catch {} // an older host has no clipboard_files: a paste as before
+      if (wait.shown && !chips().includes(wait)) settle(null);
+      else if (files.length) settle(() => this.drop(files, cx));
+      else if (text) {
+        settle(null);
+        this.composer.ta.replace(text);
+      } else settle(() => this.pasteImage(cx));
+      this.debug.mark();
+      cx.notify();
+    });
+    return true;
   }
 
   drop(paths, cx) {
