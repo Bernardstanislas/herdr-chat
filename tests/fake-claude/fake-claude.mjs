@@ -324,7 +324,15 @@ async function runTool(step, ctx) {
         await new Promise((r) => setTimeout(r, (bg.everyMs ?? 300) / SPEED));
         appendFileSync(file, line + "\n");
       }
-      out({ type: "system", subtype: "task_notification", task_id: bgId, tool_use_id: id, status: "completed", summary: "done", output_file: file, ...base() });
+      // Its end: a task_notification on stdout; or ("notify") only the <task-notification> message, queued in the
+      // transcript ("transcript") or waking the agent ("wake"), as the real CLI sometimes does.
+      const note = `<task-notification>\n<task-id>${bgId}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<output-file>${file}</output-file>\n<status>completed</status>\n<summary>Background command "${input.description ?? name}" completed (exit code 0)</summary>\n</task-notification>`;
+      if (bg.notify === "transcript") {
+        if (!replayPath) appendFileSync(transcript, JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: now(), sessionId, content: note }) + "\n");
+      } else if (bg.notify === "wake") {
+        if (busy) later.push({ content: note });
+        else void runTurn({ content: note });
+      } else out({ type: "system", subtype: "task_notification", task_id: bgId, tool_use_id: id, status: "completed", summary: "done", output_file: file, ...base() });
     })();
     foldSteers(ctx);
     return;

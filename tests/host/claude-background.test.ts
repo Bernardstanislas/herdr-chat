@@ -65,3 +65,62 @@ test("claude: a background Bash and an async sub-agent are in state.background u
     await h.stop();
   }
 });
+
+test("claude: only Claude Code's own words start a background task; an end only the transcript or a wake-up message tells still ends it", async () => {
+  const h = await startClaude({
+    name: "claude-background-ends", speed: 2,
+    // The transcript check runs every 500 ms here (20 s by default).
+    env: { HERDR_CHAT_CLAUDE_BG_CHECK_MS: "500" },
+    scenario: {
+      turns: [
+        { match: "logs", steps: [
+          { tool: "Bash", ask: false, input: { command: "grep -rn background logs/", description: "Search the logs" },
+            result: { content: "logs/app.log:12: Command running in background with ID: fakeid123" } },
+          { text: "Found it." },
+        ] },
+        { match: "watcher", steps: [
+          { tool: "Bash", ask: false, input: { command: "npm run watch", description: "Watcher", run_in_background: true }, background: { lines: ["watching"], everyMs: 1200, notify: "transcript" } },
+          { text: "Watching." },
+        ] },
+        { match: "tests", steps: [
+          { tool: "Bash", ask: false, input: { command: "npm test", description: "Tests", run_in_background: true }, background: { lines: ["pass"], everyMs: 1200, notify: "wake" } },
+          { text: "Testing." },
+        ] },
+      ],
+    },
+  });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+
+    // A foreground Bash whose output quotes the CLI's words (a grep over logs) is not a background task.
+    let seen = 0;
+    await c.req("send", { text: "Search the logs" });
+    await c.waitFor((x) => {
+      seen = Math.max(seen, x.state.background.length);
+      return idle(x) && x.items.some((i) => i.text === "Found it.");
+    }, 10_000, "turn done");
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(Math.max(seen, c.state.background.length), 0, "a quoted id is never listed");
+
+    // A task whose end the CLI wrote only to the transcript (no task_notification): it leaves within a check.
+    await c.req("send", { text: "Start the watcher" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Watching."), 10_000, "turn done");
+    assert.equal(c.state.background.length, 1);
+    const watcher = c.state.background[0].id;
+    await c.waitFor((x) => x.state.background.length === 0, 10_000, "the transcript ended it");
+    assert.match(readFileSync(c.state.sessionFile, "utf8"), new RegExp(`<task-id>${watcher}</task-id>`), "the end is in the transcript");
+
+    // A task whose end came only as the message that wakes the agent: gone by the time that message shows.
+    await c.req("send", { text: "Run the tests" });
+    await c.waitFor((x) => idle(x) && x.items.some((i) => i.text === "Testing."), 10_000, "turn done");
+    assert.equal(c.state.background.length, 1);
+    await c.waitFor((x) => x.items.some((i) => i.from === "a background task"), 10_000, "the wake-up message");
+    assert.deepEqual(c.state.background, [], "ended by its <task-notification>");
+    await c.waitFor(idle, 10_000, "the wake-up turn ended");
+    assert.deepEqual(c.state.background, []);
+    h.artifact("claude-background-ends");
+  } finally {
+    await h.stop();
+  }
+});
