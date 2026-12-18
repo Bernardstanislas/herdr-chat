@@ -75,6 +75,44 @@ on herdr-core's event stream and, once its chat's pane is gone, closes its
 own pane and exits ([`host/panewatch.ts`](../../host/panewatch.ts)).
 Quitting the app doesn't change the document, so the host keeps running.
 
+## A chat on another machine
+
+A chat in another machine's space (`hc machine`: a server, a VM) has
+`props.machine`, the machine's name, and its host runs on that machine, in a
+terminal of its core, next to the agent and the files
+([`herdr-app/mods/chat/machine.js`](../../herdr-app/mods/chat/machine.js)).
+New chat (⌘I) sets it from the focused space or terminal.
+
+- The machine needs its own herdr-chat (`install.sh --host-only`: a release,
+  or a clone, in `~/.local/share/herdr-chat/current`; or `herdr-chat-host` on
+  its login PATH) and Node; no Herdr app. The chat finds it, node, hc and the agent
+  once per machine, through `hc exec --on`, and starts the host with
+  `hc run --on <machine>` (`--state-dir ~/.local/state/herdr-chat` there,
+  the host's default). `settings.json` `machines.<name>` can name each of
+  them instead (README "Configuration").
+- The host's registry is read there (`readTextFile(…, {on})`); its tab and
+  hidden pane are in that machine's layout document, which `hc connect` reads
+  and writes there. The app names that machine's ids `<machine>/<id>`, its
+  core `<id>`: `bare()` and `full()` translate.
+- The host's WebSocket listens on the machine's 127.0.0.1 only. The chat
+  reaches it through an ssh port forward on one shared ssh connection per
+  machine (`ssh <machine>`, or `machines.<name>.ssh`; BatchMode: a key, no
+  password). That's the one thing that isn't `hc`: the core has no port
+  forward. Each forward's local port is kept in the app's shared values
+  (`herdr-chat.forwards`), so after a restart of the app a chat reuses the
+  forward still open on that connection instead of adding one each time.
+- Pasting and dropping: the host can't read this computer's clipboard or
+  files, so the chat sends them first, into `<cwd>/.context/` there (git
+  ignores it through the repository's `info/exclude`). `herdr-chat-host
+  clipboard` (run here) reads the clipboard: its files, else its image. On
+  macOS ⌘V goes through the composer for this (`PLATFORM.pasteChords`).
+- An image of that machine (the agent's, the host's) is copied to
+  `data/herdr-chat/viewed/` here to be enlarged.
+- The orphan sweep (`sweepOrphans`) leaves other machines' hosts alone: their
+  own `panewatch` ends them with their pane. Updates don't restart them: the
+  machine has its own install. `/tui` and the other hand-offs, and Continue as
+  chat, are this computer's only.
+
 ## Sub-agent chats
 
 An agent that runs `hc run … pi-chat "<task>"` starts a host in place of a

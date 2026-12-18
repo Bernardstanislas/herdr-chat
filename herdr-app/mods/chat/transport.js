@@ -10,6 +10,7 @@ import net from "net";
 import { WebSocket } from "websocket";
 import { Buffer } from "buffer";
 import { message } from "./util.js";
+import { dropForward, forwardPort } from "./machine.js";
 
 const LINKS = Symbol.for("herdr-chat.links");
 const BUILDS = Symbol.for("herdr-chat.builds");
@@ -25,7 +26,19 @@ const closedByEitherSide = (e) => /closed/i.test(message(e));
 // read, before the records are applied, so the next ones are already on their way.
 const ACK = JSON.stringify({ t: "ack" });
 
-export async function openLink(entry) {
+// `ssh`: a chat on another machine (machine.js): its host listens on that machine's 127.0.0.1, reached
+// through an ssh forward to this machine's.
+export async function openLink(entry, ssh = null) {
+  if (ssh) {
+    if (!entry.wsPort) throw new Error("the host on the other machine is too old (no WebSocket)");
+    const port = await forwardPort(ssh, entry.wsPort);
+    try {
+      return await wsLink(port);
+    } catch (e) {
+      dropForward(ssh, entry.wsPort);
+      throw e;
+    }
+  }
   return entry.wsPort ? wsLink(entry.wsPort) : legacyTcpLink(entry.port);
 }
 

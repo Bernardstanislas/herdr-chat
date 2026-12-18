@@ -23,12 +23,17 @@
 #
 # --uninstall: from a clone, the clone's uninstall; otherwise the installed
 # release's uninstall, then ~/.local/share/herdr-chat is removed.
+#
+# --host-only: for a machine whose chats are opened from another computer's
+# Herdr app (README "Chats on another machine"): no app here, no mods. A
+# release is unpacked and `current` points at it as above; in a clone,
+# `current` points at the clone. --host-only --uninstall removes that.
 set -eu
 
 repo=ChmaraX/herdr-chat
 one_liner="curl -fsSL https://raw.githubusercontent.com/$repo/main/install.sh | sh -s --"
 base="${XDG_DATA_HOME:-$HOME/.local/share}/herdr-chat"
-uninstall= version= from= rest=
+uninstall= version= from= rest= host_only=
 die() { echo "herdr-chat: $*" >&2; exit 1; }
 say() { echo "herdr-chat: $*"; }
 
@@ -61,13 +66,14 @@ while [ "$n" -gt 0 ]; do
   case $a in
     --app) ;; # the only target: the Herdr app (gitview's and nvim's flag, for the same one-liner)
     --uninstall) uninstall=1 ;;
+    --host-only) host_only=1 ;;
     --version|--from)
       [ "$n" -ge 1 ] || die "$a needs a value"
       if [ "$a" = --version ]; then version=${1#v}; else from=$1; fi
       shift; n=$((n - 1)) ;;
     --) rest=1 ;;
     -h|--help)
-      if [ -f "$0" ]; then sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; else echo "see https://github.com/$repo#install"; fi
+      if [ -f "$0" ]; then sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; else echo "see https://github.com/$repo#install"; fi
       exit 0 ;;
     *) set -- "$@" "$a" ;;
   esac
@@ -78,6 +84,23 @@ done
 # --- a clone (or an unpacked release run in place) ------------------------------------
 here=$(dirname "$0")
 case $0 in *install.sh) local_tree=1 ;; *) local_tree= ;; esac
+# --host-only: only `current` (the release, or this clone), for another computer's app to start hosts from.
+if [ -n "$host_only" ] && [ -n "$uninstall" ]; then
+  unlink_current
+  rm -rf "$base"
+  say "removed $base"
+  exit 0
+fi
+if [ -n "$host_only" ] && [ -n "$local_tree" ] && [ -f "$here/install/app.sh" ] && [ -z "$version$from" ]; then
+  command -v node >/dev/null 2>&1 || die "node not found: a clone's host needs Node 24 or newer"
+  [ -d "$here/node_modules" ] || die "run npm ci in $here first"
+  mkdir -p "$base"
+  unlink_current
+  if [ -n "$win" ]; then wcmd mklink /J "$(cygpath -w "$base/current")" "$(cygpath -w "$(cd "$here" && pwd)")"
+  else ln -sfn "$(cd "$here" && pwd)" "$base/current"; fi
+  say "chats opened from another computer run $(cd "$here" && pwd)/bin/herdr-chat-host here ($base/current)"
+  exit 0
+fi
 if [ -n "$local_tree" ] && [ -f "$here/install/app.sh" ] && [ -z "$version$from" ]; then
   [ ! -e "$base/current" ] || [ -n "$uninstall" ] ||
     say "a release install is in $base; this tree's install takes its place ($one_liner --uninstall removes that copy)"
@@ -106,7 +129,7 @@ if [ -z "$app" ]; then
     if [ -x "$c" ]; then app=$c; break; fi
   done
 fi
-[ -n "$app" ] || die "the Herdr app isn't installed (https://herdr.dev), or set HERDR_APP_BIN=/path/to/herdr-app"
+[ -n "$app" ] || [ -n "$host_only" ] || die "the Herdr app isn't installed (https://herdr.dev), or set HERDR_APP_BIN=/path/to/herdr-app"
 command -v tar >/dev/null 2>&1 || die "tar not found"
 
 sha256() {
@@ -165,7 +188,9 @@ old=
 if [ -e "$dest" ]; then old=$work/.old; mv "$dest" "$old"; fi
 mv "$tree" "$dest"
 link_current "$version"
-if ! HERDR_CHAT_ROOT="$dest" HERDR_CHAT_LINK="$base/current" HERDR_CHAT_INSTALL_CMD="$one_liner" \
+if [ -n "$host_only" ]; then
+  say "host only: no app or mods here"
+elif ! HERDR_CHAT_ROOT="$dest" HERDR_CHAT_LINK="$base/current" HERDR_CHAT_INSTALL_CMD="$one_liner" \
   bash "$dest/install/app.sh" "$@"; then
   # Nothing of this version stays: the link and the folder go back to what they were.
   rm -rf "$dest"

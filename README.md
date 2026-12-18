@@ -166,10 +166,35 @@ mode picker). In Bypass the chat never shows a permission card: it allows the
 few checks Claude Code still asks about in that mode. Questions and plan
 approval still ask.
 
+### Chats on another machine
+
+New chat in another machine's space (`hc machine`: a server, a VM) runs the
+chat's host on that machine, next to the agent and the files. Install
+herdr-chat there too, without the app: the one-liner with `--host-only`
+(`… | sh -s -- --host-only`; in a clone, `./install.sh --host-only` after
+`npm ci`) puts it in `~/.local/share/herdr-chat/current`; `herdr-chat-host`
+on the machine's login PATH works too. It needs Node and `hc` there, and
+`ssh <machine>` from this computer without a password. The chat finds
+herdr-chat, `node`, `hc` and the agent there by itself; `machines.<name>` in
+`settings.json` names them instead, and the ssh destination for the host's
+port (default: the machine's name):
+
+```json
+{ "machines": { "box": { "ssh": "me@box.example", "stateDir": "/srv/chat-state", "claude": { "command": "/opt/claude/bin/claude" } } } }
+```
+
+Each key is optional: `ssh`, `host`, `node`, `hc`, `stateDir` (default
+`~/.local/state/herdr-chat` there) and `<agent>.command`. A layout or a
+script can open such a chat as a `chat` pane with `props.machine`, the
+machine's name in `hc machine ls`. A paste (⌘V) or a drop sends the files to
+`.context/` in the chat's folder there, which git ignores.
+
 ## Limitations
 
-- **This computer only.** Chats run on this computer only: in another machine's space,
-  New chat and Continue as chat say so.
+- **Chats on another machine** need herdr-chat and Node installed there, and
+  `ssh <machine>` working from this computer without a password (the chat's
+  link to its host goes through it). `/tui`, the other hand-offs and Continue
+  as chat stay this computer's.
 - **The end-to-end tests drive macOS only** (`tests/e2e/`); on Linux and
   Windows the host's tests run, and the mods were tried by hand.
 - **Windows (Git Bash): experimental.** Not tested in CI; please report what breaks.

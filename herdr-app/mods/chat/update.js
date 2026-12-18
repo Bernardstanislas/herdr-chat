@@ -5,7 +5,8 @@
 // session as soon as the chat is quiet. Asked for this chat (its bar, /reload):
 // at once. Asked for every chat (new-chat's question): each one when it is on
 // screen, so only the chats the person opens start an agent, one at a time,
-// never all at once. A sub-agent's host is its parent's: never.
+// never all at once. A sub-agent's host is its parent's: never. A chat on another machine runs that
+// machine's install, not this one's: never either.
 // One try per install build: a host that comes back on another build is left.
 //
 // The view (main.js) owns one Updater and calls it from its tick, its welcome,
@@ -41,9 +42,10 @@ export function quiet(s, hostAddress) {
 }
 
 export class Updater {
-  /** sub: a sub-agent's chat (never restarted); log: the view's log. */
-  constructor({ sub, log }) {
+  /** sub: a sub-agent's chat (never restarted); remote: a chat on another machine (never either); log: the view's log. */
+  constructor({ sub, remote = false, log }) {
     this.sub = sub;
+    this.remote = remote;
     this.log = log;
     this.cfg = null; // config.json as of the last welcome
     this.wanted = false; // the person asked for this chat (its bar, /reload)
@@ -57,7 +59,7 @@ export class Updater {
 
   /** The one rule: this chat can restart onto the install. */
   canRestart(welcome) {
-    return !this.sub && older(welcome?.host, this.cfg) && this.triedFor !== this.cfg.build;
+    return !this.sub && !this.remote && older(welcome?.host, this.cfg) && this.triedFor !== this.cfg.build;
   }
 
   want() {

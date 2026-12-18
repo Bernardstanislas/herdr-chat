@@ -27,9 +27,11 @@ export const PLATFORM = {
    * More keys the composer pastes on, besides the field's own. Linux: a terminal app's paste keys, since
    * dictation tools and clipboard managers paste into a terminal app's window with Ctrl+Shift+V or
    * Shift+Insert, whatever its pane shows. Both paste the clipboard here, as GTK and Qt apps do
-   * (an X11 terminal's Shift+Insert pastes the PRIMARY selection instead).
+   * (an X11 terminal's Shift+Insert pastes the PRIMARY selection instead). macOS: ⌘V itself, so a chat
+   * on another machine can send the clipboard's files there first (main.js pasteToMachine); any other
+   * chat pastes the text, or an image, as the field does.
    */
-  pasteChords: mac ? [] : ["ctrl-shift-v", "shift-insert"],
+  pasteChords: mac ? ["cmd-v"] : ["ctrl-shift-v", "shift-insert"],
   /** How the viewer's hint writes "zoom with the modifier and the wheel". */
   zoomScroll: mac ? "⌘ scroll" : "Ctrl+scroll",
   /** Whether a chord's first key is a text field's own (copy, select all…): the chat leaves it to the field. */

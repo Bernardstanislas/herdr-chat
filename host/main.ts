@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// herdr-chat-host: serve | run | tui-session | inspect | send | op | build
+// herdr-chat-host: serve | run | tui-session | inspect | send | op | build | clipboard
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { Chat } from "./chat.ts";
 import { Attachments } from "./attachments.ts";
+import { clipboardFiles, clipboardImage } from "./clipboard.ts";
 import { ChatServer } from "./server.ts";
 import { Terminal } from "./terminal.ts";
 import { writeRegistry, readRegistry, pidAlive } from "./registry.ts";
@@ -38,7 +39,11 @@ herdr-chat-host inspect --chat <id> --state-dir <dir> [--wait 'phase=idle,items>
 herdr-chat-host send    --chat <id> --state-dir <dir> [--mode auto|steer|followUp] [--image <path>]... <text>
 herdr-chat-host op      --chat <id> --state-dir <dir> <op> ['<json args>']
 herdr-chat-host build
-  (this host's {version, build} as JSON: the install records it, so a chat can tell a host older than the install)`;
+  (this host's {version, build} as JSON: the install records it, so a chat can tell a host older than the install)
+herdr-chat-host clipboard [--out <dir>]
+  (this machine's clipboard, for a chat whose host runs on another machine, as JSON {files, image}: the files it holds
+   (copied in a file manager), else its image saved as a PNG in --out (default: a herdr-chat-clipboard folder in the
+   temp dir), else neither)`;
 
 /** serve's exit when another live host has the chat (claim.ts). */
 const EXIT_CHAT_TAKEN = 3;
@@ -268,6 +273,17 @@ async function main(): Promise<void> {
     case "build":
       process.stdout.write(JSON.stringify(hostBuild()) + "\n");
       return;
+    case "clipboard": {
+      const files = await clipboardFiles().catch(() => []);
+      let image: string | null = null;
+      if (!files.length) {
+        const dir = resolve(a.flags.get("out")?.[0] ?? join(tmpdir(), "herdr-chat-clipboard"));
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        image = await clipboardImage(join(dir, `paste-${Date.now()}-${randomBytes(3).toString("hex")}.png`));
+      }
+      process.stdout.write(JSON.stringify({ files, image }) + "\n");
+      return;
+    }
     case "run": {
       // A sub-agent chat (bin/herdr-chat-subagent): a fresh chat, the app's state dir, the mod's config, self-labels.
       let plan;

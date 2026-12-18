@@ -14,7 +14,7 @@
 // key or another mod runs while no launcher is open:
 // - `new-chat.open`: the launcher (as mod.open:new-chat; again: closes it);
 // - `new-chat.pi`, `new-chat.claude`, `new-chat.codex`, `new-chat.agy`, `new-chat.omp`, `new-chat.devin`: that agent's chat, in a new tab
-//   (not in another machine's space or terminal: it says so); `new-chat.terminal`: a shell tab;
+//   (in another machine's space or terminal, its host runs on that machine); `new-chat.terminal`: a shell tab;
 // - `new-chat.continue:<terminal>`: chat-menu's Continue as chat (an agent's
 //   TUI handed over to a chat on its session, see continueAsChat);
 //   `new-chat.continue`: the same on the focused terminal (the "continue" key);
@@ -81,13 +81,13 @@ async function openTerminal() {
 async function openChat(provider) {
   const f = focused();
   const space = spaces().find((s) => s.id === f?.space);
-  // Another machine's (`hc machine`) focused terminal or space: its folder is there, a chat's host would run here.
+  // Another machine's (`hc machine`) focused terminal or space: its folder is there, so the chat's host runs
+  // there too (props.machine: the chat mod's machine.js).
   // A focused layout block or window terminal (pane null) isn't the space's; Herdr's own mods tell it the same way.
-  const [what, machine] = f?.pane === null ? ["This terminal", machineOf(f.terminal)] : ["This space", space?.machine ?? null];
-  if (machine) throw new Error(`${what} is on ${machine}: chats run on this computer only.`);
+  const machine = f?.pane === null ? machineOf(f.terminal) : space?.machine ?? null;
   const cwd = f?.cwd || space?.folder || null;
   const chat = `c-${hexId(8)}`;
-  run("tab.new", { name: provider, mod: "chat", props: { chat, provider, ...(cwd ? { cwd } : {}) } });
+  run("tab.new", { name: provider, mod: "chat", props: { chat, provider, ...(cwd ? { cwd } : {}), ...(machine ? { machine } : {}) } });
   await rememberLast(provider);
 }
 
