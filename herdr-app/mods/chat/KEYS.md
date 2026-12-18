@@ -71,18 +71,24 @@ With nothing typed in the composer, a card the agent waits on takes the keys:
 ## The queue
 
 The lanes above the composer hold what you sent while the agent works, oldest
-first. On each row you can:
-- click it: the text (and its images) goes back into the composer and leaves
-  the queue. Sending puts it back: a follow-up back with the follow-ups, a
-  steer as a steer;
-- ⇄: a follow-up steers now; a steer waits for the run's end instead;
+first: the steers (blue), then the follow-ups (yellow). On each row you can:
+- click it, or its pencil: the text (and its images) goes back into the
+  composer and leaves the queue. Sending puts it back: a follow-up back with
+  the follow-ups, a steer as a steer;
+- **Steer** on a follow-up: it steers now. **Later** on a steer: it waits for
+  the run's end instead;
 - ×: remove it.
+
+With two follow-ups or more, each row has a grip on its left: drag it up or
+down, the rows follow the pointer, and the release keeps the new order. They
+are sent in that order, one per run. A report keeps its sender. A chat whose
+host is older than the install has no grips until it restarts (`/reload`).
 
 Esc while the agent works stops it, and both lanes come back into the composer.
 
 A steer that the agent already has can't always be taken back. Pi and Claude
 Code let it go until the agent takes it. Codex has no way back, so its steer
-rows have no ×, ⇄ or click. Antigravity takes no steers: Enter while it
+rows have no buttons or click. Antigravity takes no steers: Enter while it
 works queues a follow-up too. Follow-ups always do: the chat holds them, not
 the agent.
 
