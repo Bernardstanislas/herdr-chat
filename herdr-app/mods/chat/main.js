@@ -259,18 +259,23 @@ export default class HerdrChat extends View {
     this.log(`place guessed: pane ${pane.pane} (${this.placeError})`);
   }
 
-  // What the chat is called: the session's name, an extension's title, else
-  // the first thing the person asked (trimmed), else "New chat".
+  // What the chat is called: the session's name, an extension's title, the
+  // title the host generated (opt-in, protocol.md v3.16), else the first thing
+  // the person asked (trimmed), else "New chat".
   displayName() {
     const s = this.store.state;
     if (s.sessionName) return s.sessionName;
     if (s.title) return s.title;
+    if (s.generatedTitle) return s.generatedTitle;
+    return this.firstLineName() ?? "New chat";
+  }
+
+  // The first thing the person asked, trimmed: the name until a better one comes.
+  firstLineName() {
     const first = this.store.items.find((it) => it.kind === "user" && (it.text?.trim() || skillsOf(it).length));
-    if (first) {
-      const line = (first.text.trim() ? first.text : typedText(first)).trim().split("\n")[0].replace(/\s+/g, " ");
-      return line.length > 48 ? line.slice(0, 47).trimEnd() + "…" : line;
-    }
-    return "New chat";
+    if (!first) return null;
+    const line = (first.text.trim() ? first.text : typedText(first)).trim().split("\n")[0].replace(/\s+/g, " ");
+    return line.length > 48 ? line.slice(0, 47).trimEnd() + "…" : line;
   }
 
   // The Herdr tab follows the chat's name while nobody renamed it: only when
@@ -281,9 +286,13 @@ export default class HerdrChat extends View {
     if (!me || name === "New chat") return;
     const tab = spaces().flatMap((sp) => sp.tabs).find((t) => t.id === me.tab);
     if (!tab || tab.name === name) return;
-    const ours = PROVIDERS.includes(tab.name) || tab.name === this.tabName || !tab.named; // the launcher names it after the agent
+    const cut = (n) => (n.length > 32 ? n.slice(0, 31).trimEnd() + "…" : n);
+    // A generated title also replaces the first-line name this chat gave the tab before the app restarted.
+    const firstLine = this.store.state.generatedTitle ? this.firstLineName() : null;
+    const ours = PROVIDERS.includes(tab.name) || tab.name === this.tabName || !tab.named // the launcher names it after the agent
+      || (firstLine !== null && tab.name === cut(firstLine));
     if (!ours) return;
-    const short = name.length > 32 ? name.slice(0, 31).trimEnd() + "…" : name;
+    const short = cut(name);
     if (tab.name === short) return;
     this.tabName = short;
     run("tab.rename", { id: me.tab, name: short });

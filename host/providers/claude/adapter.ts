@@ -17,6 +17,7 @@ import type {
 } from "../types.ts";
 import { CLAUDE_TOOLS } from "./tools.ts";
 import { asSent } from "./skills.ts";
+import { claudeOneShot } from "./oneshot.ts";
 
 type Rec = Record<string, any>;
 
@@ -729,6 +730,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   /** /settings opens Claude Code's TUI: its settings screen is /config. */
   tuiInput(name: string): string | null {
     return name === "settings" ? "/config" : null;
+  }
+
+  /** The chat's generated title: `claude -p` on a small model, with the chat's command and environment (oneshot.ts). */
+  oneShot(prompt: string, o: { model: string | null; timeoutMs: number }): Promise<string> {
+    return claudeOneShot(this.opts.command, prompt, o);
   }
 
   async setModel(_provider: string, id: string): Promise<void> {

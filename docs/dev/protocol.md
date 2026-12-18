@@ -173,6 +173,7 @@ type ChatState = {
   statuses: { key: string; spans: Span[] }[];             // extension setStatus, key order
   widgets: { key: string; placement: "aboveEditor" | "belowEditor"; lines: Span[][] }[];
   title: string | null;          // extension setTitle (ANSI stripped)
+  generatedTitle: string | null; // v3.16: a short title by the agent's small model, opt-in; null: none
   editorText: string | null;     // text for the composer (extension set_editor_text; unsent text the host returns); client adds it after any typed text (only the part after what it already added: the host piles text up until acknowledged), then calls ack_editor_text
   commands: Command[];           // the slash menu, built-ins first
 };
@@ -780,3 +781,17 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.16: a generated title (additive)
+
+### ChatState
+
+```ts
+generatedTitle: string | null;   // a short title for the chat's tab (2 to 5 words, at most 32 characters); null: none
+```
+
+- **Why.** A chat's tab is named after the first line of its first message, so a pasted path names the tab after a long file path. A small model can say in a few words what the work is about.
+- **Opt-in.** Each title is a call to the agent's model, so it is off unless the person's settings.json (`<app home>/data/herdr-chat/settings.json`, the folder the mod passes as `serve --state-dir`) has `"titles": {"enabled": true}`, read when the host starts. `"model"` picks the model (default: the adapter's own small one, Claude Code's `haiku`), `"language"` the title's language (default `English`). A sub-agent's chat (`herdr-chat-host run`) never asks: it has no tab to name.
+- **The host** (`host/titles.ts`, provider-neutral) asks once per session, once the agent has answered (a run settled with an answer) or the person has sent two messages (the first alone can be a bare path or an image): the person's first three messages (500 characters each) and the start of the agent's first answer (600 characters), in an English prompt that names the language. It takes the answer's first line, drops a `Title:` label, quotes, markdown emphasis and final punctuation, and cuts it at 32 characters on a word. The title is kept in `<stateDir>/titles.json` by `<provider>:<session id>` (the newest 400), so a restart or `/resume` shows it at once and never asks again. A failed or empty answer leaves `null` and only goes to the host's log; that host doesn't ask again for that session. A session change (`/new`, `/resume`, `/fork`) gives the new session's kept title, or `null` until it has its own. The host's terminal title (OSC 0, Herdr's toasts) takes it after the session name and an extension's title.
+- **The adapter** answers with the optional `oneShot(prompt, {model, timeoutMs})` (providers.md). Without it there is no title: today only Claude Code has one, `claude -p --model <model> --no-session-persistence --tools "" --strict-mcp-config --setting-sources ""` with the prompt on stdin, in the temp folder, with the chat's command and environment (`claude.command`, `env`, `claude.env`), so it runs on the person's login with nothing of their tools, MCP servers, hooks or project.
+- **The mod** (`main.js` `displayName`): the session's name (`/rename`), an extension's title, then `generatedTitle`, then the first line of the first message. The tab follows that name under the rule it already had: only while it is the launcher's name or the name the chat gave it last, so a tab the person renamed keeps its name, and a tab with the first-line name takes the title when it comes.

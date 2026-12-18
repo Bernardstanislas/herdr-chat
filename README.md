@@ -143,7 +143,8 @@ it; every key is optional):
   "codex":  { "tui": ["my-wrapper", "codex"] },
   "updates": { "check": false },
   "cost": false,
-  "limits": false
+  "limits": false,
+  "titles": { "enabled": true, "model": "haiku", "language": "English" }
 }
 ```
 
@@ -154,6 +155,14 @@ look for a new release (a release install only); `updates.feed` points it at
 another URL with GitHub's release JSON. `cost: false` hides the cost, both
 next to the context meter and under each answer (the context and tokens
 stay). `limits: false` hides the usage limits under the composer.
+`titles.enabled: true` names a chat's tab with a short title (2 to 5
+words) that the agent's small model writes once it has answered, instead
+of the first line of your first message. It's off by default because each
+title is one call to the model (once per session; a restart or `/resume`
+reuses it). `model` is the model it runs on (default `haiku`), `language`
+the title's language (default English). Only Claude Code makes titles for
+now; with other agents the tab keeps the first line. A name you give the
+session (`/rename`) or the tab still wins.
 
 ## Limitations
 

@@ -45,6 +45,21 @@ let permissionMode = flag("--permission-mode") ?? "default";
 let effort = flag("--effort") ?? null;
 
 const log = (rec) => LOG && appendFileSync(LOG, JSON.stringify(rec) + "\n");
+
+// Print mode: `claude -p` without stream-json, the prompt on stdin and the answer as text (the chat's
+// generated title, host/providers/claude/oneshot.ts). No session, transcript or registry entry, as with
+// --no-session-persistence. Scenario key `"print"`: `{ "text": "…", "exit": 1, "stderr": "…", "delayMs": 0 }`
+// (text default "A fake title"; `{model}` works). Logged as `{type: "_print", argv, cwd, prompt}`.
+if (argv.includes("-p") && flag("--input-format") !== "stream-json") {
+  const p = scenario.print ?? {};
+  let prompt = "";
+  for await (const d of process.stdin.setEncoding("utf8")) prompt += d;
+  log({ type: "_print", argv, cwd: process.cwd(), prompt });
+  await new Promise((r) => setTimeout(r, (p.delayMs ?? 0) / SPEED));
+  if (p.exit) process.stderr.write(`${p.stderr ?? "API Error: 500"}\n`, () => process.exit(p.exit));
+  else process.stdout.write(String(p.text ?? "A fake title").replace(/\{model\}/g, model) + "\n", () => process.exit(0));
+  await new Promise(() => {}); // until it exits
+}
 log({ type: "_start", argv, env: { HERDR_CHAT_HOST: process.env.HERDR_CHAT_HOST ?? null, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS ?? null, NODE_OPTIONS: process.env.NODE_OPTIONS ?? null, HERDR_PANE_ID: process.env.HERDR_PANE_ID ?? null, HERDR_SOCKET_PATH: process.env.HERDR_SOCKET_PATH ?? null, HERDR_ENV: process.env.HERDR_ENV ?? null }, cwd: process.cwd() });
 
 const out = (rec) => process.stdout.write(JSON.stringify(rec) + "\n");
