@@ -780,3 +780,20 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.15: reordering the follow-ups (additive)
+
+The follow-ups the host holds (v3.2) can be put in another order. The mod drags them by a grip on each row
+(`mods/chat/queue.js`); before, the only way was to take each out (`queue_edit`) and queue it again, which lost a
+report's sender.
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `queue_reorder` | `order: string[]` (ids from `state.queue.followUpIds`, in the new order) | `{}` | the held follow-ups take that order, each kept whole: text, images, `from`. Sent one per run as before, now in this order |
+
+- **What can move.** Only the follow-ups the host holds. The agent's own follow-ups (the lane's head, v3.2: `followUp` is the agent's, then the host's) stay where they are whatever `order` says: the agent takes them first. Their ids in `order` are allowed and ignored, so a client can send the whole lane as it shows it.
+- **Left out.** A held follow-up that `order` doesn't name (queued while the person dragged) keeps its place after the ones it names. An order that changes nothing sends no state.
+- **Errors**, and then nothing moves: an id that is in neither part of the lane, "That message is no longer queued" (as `queue_remove`: it was sent, taken back or removed meanwhile); an id named twice; `order` missing or not a list of strings.
+- **An older host** answers "Unknown op: queue_reorder". The mod then hides the grips for that host and says so; a host started after the install has them again (`/reload` restarts an outdated host, v3.5).

@@ -1348,6 +1348,32 @@ export class Chat {
     return {};
   }
 
+  /**
+   * queue_reorder: the follow-ups dropped in a new order (the grip). The held ones take the order `order` gives them,
+   * each kept whole (text, images, sender). The agent's own follow-ups stay at the lane's head: the agent takes them
+   * first whatever the order says. A held one `order` leaves out (queued meanwhile) keeps its place after the others.
+   */
+  queueReorder(order: unknown): Record<string, never> {
+    if (!Array.isArray(order) || !order.every((x) => typeof x === "string")) {
+      throw new Error("queue_reorder needs `order`: the follow-ups' ids from state.queue, in the new order");
+    }
+    if (new Set(order).size !== order.length) throw new Error("queue_reorder: `order` names a message twice");
+    const agents = new Set(this.agentQueue.followUpIds?.filter((x): x is string => Boolean(x)) ?? []);
+    const byId = new Map(this.held.map((h) => [h.id, h]));
+    const named: Held[] = [];
+    for (const id of order) {
+      const h = byId.get(id);
+      if (h) named.push(h);
+      else if (!agents.has(id)) throw new Error("That message is no longer queued");
+    }
+    const rest = this.held.filter((h) => !order.includes(h.id));
+    const next = [...named, ...rest];
+    if (next.every((h, i) => h === this.held[i])) return {};
+    this.held = next;
+    this.publishQueue();
+    return {};
+  }
+
   dialogAnswer(args: { dialog?: string; value?: unknown; confirmed?: unknown; cancelled?: unknown; choice?: unknown; message?: unknown; answers?: unknown }): Record<string, never> {
     const id = String(args.dialog ?? "");
     const d = this.dialogs.find((x) => x.id === id);
@@ -1757,6 +1783,8 @@ export class Chat {
         return this.queueEdit(String(a.message ?? ""));
       case "queue_move":
         return this.queueMove(String(a.message ?? ""), String(a.to ?? ""));
+      case "queue_reorder":
+        return this.queueReorder(a.order);
       case "dialog_answer":
         return this.dialogAnswer(a);
       case "ack_editor_text":
