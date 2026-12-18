@@ -70,6 +70,7 @@ These are refined after the Claude and Codex research.
 - `tuiCommand(session)`: the argv of the agent's own TUI on this session, for hand-offs. Examples: `pi --session <f>`, `claude --resume <id>`, `codex resume <id>`.
 - optional `forkPoints()` and `fork(point)`: the person's messages, and a new session holding what came before one of them (resolves with the message's text). Pi: `get_fork_messages` / `fork`. Claude Code: its transcript's prompts, then a restart with `--resume <id> --fork-session --resume-session-at <the answer before>` (the fork's transcript is written at its first prompt; until then the history is the original's up to that answer). Codex: the turns' first `userMessage`, then `thread/fork {lastTurnId: the turn before}` on the same model and effort.
 - optional `tuiInput(name)`: what the chat types into the agent's terminal for a built-in that opens one, so it lands on that screen (Pi `/login`, Claude Code `/config`).
+- optional `oneShot(prompt, {model, timeoutMs})`: one answer from the agent's model outside the session (no tools, no history, nothing saved), for the chat's generated title when the person turned titles on (protocol.md v3.16). `model` null: the adapter's own small model. Claude Code: `claude -p --model haiku` (`claude/oneshot.ts`); the others have none, so their chats keep the first-line name.
 
 ### Capabilities (in `ChatState.capabilities`, the mod adapts)
 
@@ -95,6 +96,7 @@ What else differs, from each agent's own mechanism, not from the chat:
 | Another process on the session | the lock extension | its `~/.claude/sessions` registry (`sessionHolder`) | its "active writer" error | none (the chat's lock only) | none (the chat's lock only) | its "already open in another process" error on load (`sessionBusy`) |
 | The chat follows a session switch made in `/tui` | yes (the lock extension's hand-off file) | no | no | no | no | no |
 | Continue as chat: the TUI's session (`tui.ts`) | the lock extension's label | its `~/.claude/sessions/<pid>.json` | the rollout it has open, else the newest in its folder | the conversation database it has open (none on Windows: no open-file list) | the session file it has open, else the newest in its folder (the header's `cwd`) since it started | not offered: its sessions share one database (`sessions.db`), so no open file names the TUI's |
+| Generated title (`oneShot`, opt-in) | none | `claude -p` on `haiku` (or the settings' `titles.model`), no tools, MCP or settings, no session saved | none | none | none | none |
 | The plan (`state.plan`; a subagent's is a `plan` card) | none | TodoWrite: the chat's plan from the call, a subagent's as its card. TaskCreate/TaskUpdate/TaskList: the chat's plan, subagents' changes included, from the results (`plans.ts`), in task id order; a resume carries the transcript's list on, a fork starts a new one | `turn/plan/updated`, each turn's update replaces the plan; a subagent thread's is its card. Resume reads the rollout's `update_plan` calls (`rollout.ts`; code mode's `exec` JS too), and a fork's source's up to the fork | ACP `plan` updates, each one replaces the plan | the same (ACP) | the same (ACP) |
 
 ### Usage limits

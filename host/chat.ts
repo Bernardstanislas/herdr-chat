@@ -13,6 +13,8 @@ import type { Span } from "./ansi.ts";
 import { mergeCommands, parseBuiltin, builtins } from "./commands.ts";
 import { splitSkills, typedText } from "./skill.ts";
 import { parseHcEnvelope } from "./sender.ts";
+import { TitleCache, cleanTitle, titlePrompt, titleSource } from "./titles.ts";
+import type { TitleSettings } from "./settings.ts";
 import type { SkillLead, SkillRef } from "./skill.ts";
 import type { Command } from "./commands.ts";
 import { takeLock, releaseLock, readLock, pidAlive, processRuns, processStamp, readRegistry, servesChat } from "./registry.ts";
@@ -86,6 +88,8 @@ export type ChatState = {
   statuses: { key: string; spans: Span[] }[];
   widgets: { key: string; placement: "aboveEditor" | "belowEditor"; lines: Span[][] }[];
   title: string | null;
+  /** A short title for the chat's tab, by the agent's small model (titles.ts; opt-in in the person's settings); null: none. */
+  generatedTitle: string | null;
   editorText: string | null;
   commands: Command[];
   provider: string;
@@ -152,6 +156,8 @@ export type ChatOptions = {
    * for it to exit before the first start.
    */
   afterPid?: number | null;
+  /** The person's `"titles"` (settings.ts): a generated title per session, kept in <stateDir>/titles.json. Null: off. */
+  titles?: TitleSettings | null;
   log: (msg: string) => void;
   onSessionFile?: (file: string | null) => void;
   onVersion?: (v: string | null) => void;
@@ -169,6 +175,8 @@ type Held = { id: string; text: string; images: string[]; from?: string };
 const NO_QUEUE: EventOf<"queue_changed"> = { type: "queue_changed", steering: [], followUp: [] };
 /** Unconfirmed messages kept: one whose echo never comes (aborted before its turn started) is dropped after this many newer ones. */
 const MAX_UNCONFIRMED = 100;
+/** How long a title may take (a small model, usually a few seconds). */
+const TITLE_TIMEOUT_MS = 120_000;
 
 type Rec = Record<string, any>;
 
@@ -226,6 +234,12 @@ export class Chat {
   private git: GitWatch;
   private catalog: SessionCatalog;
   private generation = 0;
+  /** Titles on, the adapter can make one, and a state dir keeps them. */
+  private titleCache: TitleCache | null;
+  /** The session whose title `state.generatedTitle` is. */
+  private titleOf: string | null = null;
+  /** Sessions this host asked a title for: once each, even when it failed (each try is a call to the model). */
+  private titleAsked = new Set<string>();
 
   constructor(opts: ChatOptions) {
     this.opts = opts;
@@ -237,13 +251,14 @@ export class Chat {
     this.state = {
       phase: "starting", error: null, cwd: opts.cwd, sessionFile: opts.session, sessionName: null, agentVersion: null,
       model: null, thinking: null, plan: null, usage: null, limits: null, background: [], queue: { steering: [], followUp: [] }, dialog: null, dialogsPending: 0,
-      statuses: [], widgets: [], title: null, editorText: null, commands: [],
+      statuses: [], widgets: [], title: null, generatedTitle: null, editorText: null, commands: [],
       provider: this.adapter.id, providerName: this.adapter.name, capabilities: structuredClone(this.adapter.capabilities), permissionMode: null,
       // Until start() knows the session: a client may connect before it runs (main.ts listens first).
       handoff: null, conflict: null, git: null, historyPending: true,
     };
     this.state.commands = this.menu();
     this.git = new GitWatch(opts.cwd, (git) => this.set({ git }), opts.log);
+    this.titleCache = opts.titles && opts.stateDir && opts.adapter.oneShot ? new TitleCache(opts.stateDir) : null;
   }
 
   /** The agent's own commands, from the last `commands()`. */
@@ -603,6 +618,7 @@ export class Chat {
       t.byId.set(it.id, it);
     }
     this.replaceTimeline(t, { historyPending: false });
+    this.updateTitle(true); // a resumed session that has none yet
   }
 
   private setLock(file: string | null): void {
@@ -756,6 +772,7 @@ export class Chat {
         if (ev.file !== undefined) patch.sessionFile = ev.file;
         this.set(patch);
         if (ev.file !== undefined) this.setLock(ev.file);
+        this.updateTitle(false); // the timeline may still be the last session's: only a kept title
         return;
       }
       case "model":
@@ -956,6 +973,7 @@ export class Chat {
     else this.timeline.addUser(text, ev.images, p ? p.source : ev.from ? "extension" : "external", p?.from ?? ev.from, ev.ts ?? Date.now(), ev.imageBlocks ?? [], skills);
     if (p?.from) this.setCause(`Started by a message from ${p.from}.`);
     else if (!p && this.adapter.unsentMessageCause) this.setCause(this.adapter.unsentMessageCause);
+    this.updateTitle(true); // a second message is enough, answered or not
     this.schedule();
   }
 
@@ -978,6 +996,7 @@ export class Chat {
     this.clearCommandHint();
     this.refreshStats();
     this.git.refresh(); // a repo the run made, or a switch the watcher missed
+    this.updateTitle(true);
     this.schedule();
     // Stopped (from elsewhere: our own abort took them already) or failed: the follow-ups wait in the composer.
     if (stopped || this.lastRunError) this.returnHeld();
@@ -1056,10 +1075,42 @@ export class Chat {
     }
   }
 
-  /** The terminal title: session name, else the extension title, else the first prompt, else the agent's name. */
+  /**
+   * The session's generated title (titles.ts): the one kept for it, else, with `ask`, one asked of the
+   * adapter once the conversation says enough (the agent answered, or two messages). Once per session.
+   */
+  private updateTitle(ask: boolean): void {
+    const cache = this.titleCache;
+    const key = cache && this.sessionId ? `${this.adapter.id}:${this.sessionId}` : null;
+    if (key !== this.titleOf) {
+      this.titleOf = key;
+      this.set({ generatedTitle: key ? cache!.get(key) : null });
+    }
+    if (!key || !ask || this.state.generatedTitle || this.titleAsked.has(key)) return;
+    const top = this.timeline.items.filter((i) => !i.parent);
+    const asks = top.flatMap((i) => (i.kind === "user" && !i.from ? [typedText(i.text, i.skills)] : []));
+    const reply = top.find((i) => i.kind === "assistant" && i.text.trim());
+    const src = titleSource(asks, reply?.kind === "assistant" ? reply.text : "");
+    if (!src) return;
+    this.titleAsked.add(key);
+    const { model, language } = this.opts.titles!;
+    this.opts.log(`title: asking ${this.agent} for one (${key}${model ? `, ${model}` : ""}, ${language})`);
+    this.adapter.oneShot!(titlePrompt(src.asks, src.reply, language), { model, timeoutMs: TITLE_TIMEOUT_MS }).then((answer) => {
+      const title = cleanTitle(answer);
+      if (!title) return this.opts.log(`title: an empty answer (${key})`);
+      try {
+        cache!.set(key, title);
+      } catch (e) {
+        this.opts.log(`title: could not keep it: ${errText(e)}`);
+      }
+      if (this.titleOf === key) this.set({ generatedTitle: title });
+    }, (e) => this.opts.log(`title: failed (${key}): ${errText(e)}`));
+  }
+
+  /** The terminal title: session name, else the extension title, else the generated title, else the first prompt, else the agent's name. */
   chatTitle(): string {
     const pick = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
-    const name = pick(this.state.sessionName) || pick(this.state.title);
+    const name = pick(this.state.sessionName) || pick(this.state.title) || pick(this.state.generatedTitle);
     if (name) return name;
     const first = this.timeline.items.find((i) => i.kind === "user");
     const text = first && first.kind === "user" ? pick(first.text) || pick(typedText("", first.skills)) : "";
@@ -1458,6 +1509,7 @@ export class Chat {
     // Extension statuses and widgets are UI state; they survive a session change like in the TUI.
     this.replaceTimeline(t);
     this.set({ usage: null, editorText: null, phase: "idle" });
+    this.updateTitle(true);
     // Another session: the last one's "done" (or error) isn't this one's.
     this.terminalState("idle");
     this.refreshCommands();

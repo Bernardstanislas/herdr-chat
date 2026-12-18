@@ -27,6 +27,7 @@ it through `tests/fake-claude/host.ts` (`startClaude`).
 - `FAKE_CLAUDE_REPLAY=<fixture.jsonl>`: replay a recording, described below.
 - `FAKE_CLAUDE_SPEED=<n>`: divides every wait by `n`.
 - `FAKE_CLAUDE_LOG=<file>`: every record the host sent, one per line. The first line is `{"type":"_start", argv, env, cwd}`.
+- Print mode (`-p` without `--input-format stream-json`: the chat's generated title): reads the prompt from stdin, logs `{"type":"_print", argv, cwd, prompt}` instead of `_start`, and prints the scenario's `"print": {"text", "exit", "stderr", "delayMs"}` (text default `A fake title`, `{model}` works; `exit` ≠ 0 fails with `stderr`). No session, transcript or registry entry.
 
 ## Scenario
 

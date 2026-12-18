@@ -401,6 +401,13 @@ export interface ProviderAdapter {
    * `run_cause`, the run reads "<name> started a run on its own."
    */
   readonly unsentMessageCause?: string;
+  /**
+   * Optional: one answer to `prompt` from the agent's model, outside the session (no tools, no history,
+   * nothing saved), for the chat's generated title (host/titles.ts). `model`: the person's choice, null for
+   * the adapter's own small default. Rejects when it fails or takes longer than `timeoutMs`. Without it, the
+   * chat has no generated title.
+   */
+  oneShot?(prompt: string, o: { model: string | null; timeoutMs: number }): Promise<string>;
 
   // ---- settings and sessions (each emits the events for what changed)
   setModel(provider: string, id: string): Promise<void>;

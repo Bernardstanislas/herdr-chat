@@ -19,7 +19,7 @@ import { processTable } from "./process.ts";
 import { parseArgs } from "./args.ts";
 import type { Args } from "./args.ts";
 import { appHomeOf, labelSelf, newChatId, planSubagent } from "./subagent.ts";
-import { readChatConfig } from "./settings.ts";
+import { readChatConfig, readTitleSettings } from "./settings.ts";
 import { PaneWatch } from "./panewatch.ts";
 import { hostBuild } from "./build.ts";
 
@@ -57,7 +57,7 @@ function defaultStateDir(): string {
   return join(homedir(), ".local", "state", "herdr-chat");
 }
 
-async function serve(a: Args, extra: { hint?: string; warning?: string | null } = {}): Promise<void> {
+async function serve(a: Args, extra: { hint?: string; warning?: string | null; subagent?: boolean } = {}): Promise<void> {
   const chatId = a.flags.get("chat")?.[0] ?? die("serve needs --chat");
   if (!/^[\w.-]+$/.test(chatId)) die("--chat must be [A-Za-z0-9_.-]");
   const cwd = resolve(a.flags.get("cwd")?.[0] ?? process.cwd());
@@ -137,6 +137,8 @@ async function serve(a: Args, extra: { hint?: string; warning?: string | null } 
     imageDir: join(stateDir, "images", chatId),
     attachments,
     stateDir,
+    // A sub-agent's chat has no tab of its own to name: no title, so no call to the model for it.
+    titles: extra.subagent ? null : readTitleSettings(stateDir),
     hcCommand: process.env.HERDR_CHAT_HC || "hc",
     ...(Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) > 0 ? { handoffPollMs: Number(process.env.HERDR_CHAT_HANDOFF_POLL_MS) } : {}),
     ...(Number(process.env.HERDR_CHAT_HANDOFF_GRACE_MS) >= 0 && process.env.HERDR_CHAT_HANDOFF_GRACE_MS ? { handoffGraceMs: Number(process.env.HERDR_CHAT_HANDOFF_GRACE_MS) } : {}),
@@ -295,7 +297,7 @@ async function main(): Promise<void> {
       }
       Object.assign(process.env, plan.env);
       const warning = labelSelf(plan);
-      return serve(plan.serve, { hint: plan.hint, warning });
+      return serve(plan.serve, { hint: plan.hint, warning, subagent: true });
     }
     case "tui-session": {
       const provider = a.flags.get("provider")?.[0] ?? "";
