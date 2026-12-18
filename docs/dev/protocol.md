@@ -167,6 +167,7 @@ type ChatState = {
   usage: { contextTokens: number | null; contextWindow: number | null; percent: number | null;
            cost: number | null } | null;
   limits: { id: string; label: string; usedPercent: number; resetsAt: number | null }[] | null;  // v3.11
+  background: { id: string; kind: "shell" | "agent"; title: string; callId: string | null; file: string | null }[];  // v3.13
   queue: { steering: string[]; followUp: string[] };
   dialog: Dialog | null;         // the oldest open extension dialog; answer it to see the next
   dialogsPending: number;        // open dialogs, including `dialog`
@@ -780,3 +781,22 @@ limits: { id: string;            // the agent's name for the window: "five_hour"
 - **The envelope never reaches a client.** The host strips `<hc …>…</hc>` from a user item's `text`, and from queued texts (`queue.steering`, `queue.followUp`, the sender in `…From`).
 - **The mod follows one rule** (`cards.js` `user()`): a user item with `from` is a report card ("from t7 review", "from an extension"), folded to its first lines when long, its text one view per paragraph, with copy but not Edit and resend; else a bubble. The mod parses no message text. Before v3.12 a host sent extension messages without `from` (bubbles) and could send an `hc` envelope in `text`; a v3.12 mod shows such an envelope as text.
 - **`hc read`.** The transcript prints a user line with a sender as `> [t7 review] text`.
+
+## v3.13: background tasks (additive)
+
+### ChatState
+
+```ts
+background: { id: string;          // the agent's id for the task
+              kind: "shell" | "agent";   // a shell command, or a sub-agent
+              title: string;       // its description, else its command
+              callId: string | null;     // the tool call that started it
+              file: string | null }[];   // where it writes as it goes: a shell's output file, a sub-agent's transcript
+```
+
+- **What it is.** What the agent still runs after the tool call that started it has returned, oldest first; `[]` when nothing. A `background` event carries the whole list each time it changes. An agent start (`Chat.start`) empties it, and so does the agent's exit: its background tasks are its children.
+  - Claude Code: a task (`system/task_started`) whose call returned saying it goes on: a Bash with `run_in_background` (`backgroundTaskId`, or a result that starts with "Command running in background with ID: …"), a Bash moved to the background after its timeout ("moved to the background (ID: …)" in the result's first 400 characters, after a little output), an Agent launched async (`isAsync` or `status: "async_launched"`, or a result that starts with "Async agent launched…" and then "agentId: …" on the next line). Only Claude Code's own words count, where it writes them: a foreground result that quotes them further in (a grep over logs, a sub-agent's report naming its agentId) starts nothing. A foreground task (a Bash over ~3 s, a sub-agent the turn waits for) ends with its call and is never listed.
+  - It leaves the list, never to come back, at the first of: its `task_notification` (or a `task_updated` to a final status); a KillShell / TaskStop that names it; a `<task-notification>` message naming its `<task-id>` (the one that wakes the agent, replayed on stdout); or that `<task-id>` in the session transcript. The CLI sometimes delivers the end only to the transcript (a queued `<task-notification>` a turn absorbs, with no record on stdout), so while the list isn't empty the host reads the transcript's complete lines appended since its last look (at most its last 4 MiB) at each turn's end and every 20 s (`HERDR_CHAT_CLAUDE_BG_CHECK_MS`, for tests).
+  - `file`: the output file the Bash result names; for a sub-agent, `<session without .jsonl>/subagents/agent-<id>.jsonl`.
+  - Pi, Codex and the ACP agents: none yet, always `[]`.
+- **The mod.** A footer chip, after the context meter: a spinner and "N in background", the titles in its tooltip (`footerChips` has `background`). A click opens each task in a `chat-task` pane beside the chat: the first right of the chat, the next ones under it, so they stack in a column; a task already open isn't opened again, and with all of them open the click focuses the first. A `chat-task` pane (props `{chat, task, kind, title, file, machine}`) tails `file` every 1.2 s (on `machine` when it is set): a shell's like a terminal, a sub-agent's transcript like a chat (its prompt, its words, its tool calls with their results). It says running or finished from the shared `herdr-chat.background.<chat>` (the ids the chat still lists), and closes itself with the pane id the chat put in `herdr-chat.background-pane.<task>`.

@@ -48,6 +48,7 @@ Herdr tab
 | `chat-agents` | An install-time copy of Herdr's agents list (the `agents` mod, before Herdr 0.1.19): a click on a chat sub-agent opens its chat, and a chat's agent shows as focused while the chat has the keyboard |
 | `chat-side` | The same two changes on an install-time copy of the agents part of Herdr's `sheet-side` sidebar (Herdr 0.1.19+). Only the sidebar's agents block shows it; its other parts stay `sheet-side` |
 | `chat-menu` | An install-time copy of Herdr's right-click menu: Open as chat, Continue as chat |
+| `chat-task` | One task an agent runs in the background, live, in a pane beside its chat: a shell's output like a terminal, a sub-agent's transcript like a chat. The chat's "N in background" chip opens them (protocol.md v3.13) |
 
 A mod can't import another, and Herdr restores its shipped mods on every
 start, so `chat-agents`, `chat-side` and `chat-menu` are copies made by

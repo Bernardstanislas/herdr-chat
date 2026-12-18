@@ -2,7 +2,7 @@
 // protocol (docs/dev/research/provider-claude.md §1, §7). The user's own CLI and
 // login; no API keys, no SDK runtime.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { ClaudeProcess } from "./process.ts";
 import type { ClaudeRecord } from "./process.ts";
 import { ClaudeMapper } from "./mapper.ts";
@@ -14,6 +14,7 @@ import { sessionPath, sessionIdOf, sessionFiles, describeSession, liveHolder, re
 import type {
   ProviderAdapter, AdapterHost, AdapterOptions, Capabilities, StartInfo, NormalizedEvent, AskAnswer, ImageBlock, ModelInfo,
   AgentCommand, AgentModel, SessionSource, UsageInfo, Prompt, Disposition, PermissionMode, PermissionChoice, ForkPoint, Question,
+  BackgroundTask,
 } from "../types.ts";
 import { CLAUDE_TOOLS } from "./tools.ts";
 import { asSent } from "./skills.ts";
@@ -48,6 +49,8 @@ const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
 const CLEAR_MS = () => num(process.env.HERDR_CHAT_CLAUDE_CLEAR_MS, 15_000);
 /** The permission mode a chat starts in, over the user's `permissions.defaultMode`. */
 const MODE_ENV = () => process.env.HERDR_CHAT_CLAUDE_MODE?.trim() || null;
+/** How often the transcript is checked for the ends of background tasks while some run (checkTranscript). */
+const BG_CHECK_MS = () => num(process.env.HERDR_CHAT_CLAUDE_BG_CHECK_MS, 20_000);
 /** A model without its context suffix: `opus[1m]` → `opus`, `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
@@ -56,6 +59,26 @@ const displayName = (m: Rec) => String(m.displayName ?? m.value).replace(/\s*\(r
 const OPUSPLAN = "opusplan";
 
 type PendingAsk = { requestId: string; kind: "permission" | "plan" | "questions"; request: Rec };
+/** A task of the CLI (`task_started`) until it ends; `ended`: its tool call returned, so it runs in the background. */
+type Task = BackgroundTask & { ended: boolean };
+
+/** The tools that stop a background task by its id. */
+const TASK_STOPPERS = new Set(["KillShell", "KillBash", "TaskStop"]);
+/**
+ * A tool result that left its task running, in Claude Code's own words at the start of the result (RESULT_HEAD):
+ * a Bash started in the background, a Bash moved there after its timeout (after a little output), an async Agent.
+ * Anywhere else in an output they are only quoted (a grep over logs, a sub-agent's report naming its agentId).
+ */
+const RESULT_HEAD = 400;
+const SHELL_BACKGROUND = /^\s*Command running in background with ID: ([\w-]{6,})/;
+const SHELL_MOVED = /moved to the background \(ID: ([\w-]{6,})/;
+const AGENT_LAUNCHED = /^\s*Async agent launched[^\n]*\nagentId: ([\w-]{6,})/;
+/** Claude Code's message when a background task ends (it wakes the agent, or joins a turn): it names the task. */
+const TASK_NOTIFICATION = /^\s*<task-notification>/;
+const TASK_ID = /<task-id>([\w-]+)<\/task-id>/g;
+/** At most this much of the transcript is read per check: what was appended since the last one, else its tail. */
+const BG_TAIL = 4 << 20;
+const OUTPUT_FILE = /Output is being written to:?\s+(\S+?)\.?(?:\s|$)/;
 
 export class ClaudeAdapter implements ProviderAdapter {
   readonly id = "claude";
@@ -89,6 +112,16 @@ export class ClaudeAdapter implements ProviderAdapter {
   private costBase = 0;
   private asks = new Map<string, PendingAsk>();
   private tasks = new Map<string, { callId: string; name: string; timer: NodeJS.Timeout }>();
+  /** Every task the CLI started and hasn't ended, by task id; those whose call returned are the background (`background` event). */
+  private bgTasks = new Map<string, Task>();
+  /** The background list as last emitted (JSON), to emit only changes. */
+  private bgSent = "[]";
+  /** Tasks that ended (the latest 200), so a result that names one after its end doesn't bring it back. */
+  private bgDone = new Set<string>();
+  /** While tasks run in the background: the transcript is checked for their ends on this timer (checkTranscript). */
+  private bgTimer: NodeJS.Timeout | null = null;
+  /** How far the transcript was checked for task ends; null when no task is tracked. */
+  private bgMark: { file: string; at: number } | null = null;
   /** The polled output a Bash card shows, by call id, until the tool ends. */
   private liveOutput = new Map<string, string>();
   private lastRecordAt = Date.now();
@@ -298,6 +331,12 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   private stopTimers(): void {
     this.endSessionState();
+    // The CLI's background tasks are its children: they end with it.
+    this.bgTasks.clear();
+    this.emitBackground();
+    if (this.bgTimer) clearInterval(this.bgTimer);
+    this.bgTimer = null;
+    this.bgMark = null;
     if (this.watchdog) clearInterval(this.watchdog);
     this.watchdog = null;
     if (this.compactWaiter) {
@@ -414,11 +453,20 @@ export class ClaudeAdapter implements ProviderAdapter {
   private forward(ev: NormalizedEvent): void {
     if (ev.type === "tool_ended") {
       this.stopTask(ev.callId);
+      this.taskCallEnded(ev);
       const live = this.liveOutput.get(ev.callId);
       this.liveOutput.delete(ev.callId);
       // An interrupted Bash ends with only the CLI's rejection: keep the output the card showed above it, as Pi and Codex do.
       if (live && this.mapper.aborting && !ev.output.includes(live)) ev = { ...ev, output: `${live.replace(/\n?$/, "\n")}${ev.output}` };
     }
+    // A background task's end that came as the message it wakes the agent with (or joins a turn with), and no task_notification.
+    if (ev.type === "user_message" && TASK_NOTIFICATION.test(ev.text)) {
+      let changed = false;
+      for (const m of ev.text.matchAll(TASK_ID)) if (this.taskDone(m[1]!)) changed = true;
+      if (changed) this.emitBackground();
+    }
+    // At a turn's end, a task end the CLI only wrote to the transcript.
+    if (ev.type === "run_settled") this.checkTranscript();
     if (ev.type === "compaction" && ev.phase === "end") {
       this.mapper.compactOwn = false;
       const w = this.compactWaiter;
@@ -454,6 +502,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
       case "task_started":
         if (rec.task_type === "local_bash" && typeof rec.tool_use_id === "string" && typeof rec.task_id === "string") this.pollTask(rec.task_id, rec.tool_use_id);
+        if (typeof rec.task_id === "string") this.taskStarted(rec);
         return;
       case "task_notification":
       case "task_updated": {
@@ -462,10 +511,143 @@ export class ClaudeAdapter implements ProviderAdapter {
           const t = this.tasks.get(rec.task_id);
           if (t) clearInterval(t.timer);
           this.tasks.delete(rec.task_id);
+          if (this.taskDone(rec.task_id)) this.emitBackground();
         }
         return;
       }
     }
+  }
+
+  // ---------------------------------------------------------------- background tasks
+
+  /**
+   * A task the CLI started (`task_started`): a Bash past ~3 s or started in the background, an Agent.
+   * It is in the background once its tool call has returned while it still runs (taskCallEnded).
+   */
+  private taskStarted(rec: Rec): void {
+    const id = String(rec.task_id);
+    if (this.bgTasks.has(id)) return;
+    const agent = rec.task_type === "local_agent";
+    const callId = typeof rec.tool_use_id === "string" ? rec.tool_use_id : null;
+    const title = typeof rec.description === "string" && rec.description.trim() ? rec.description.trim() : agent ? "Sub-agent" : "Shell command";
+    this.addTask({ id, kind: agent ? "agent" : "shell", title, callId, file: agent ? this.agentTranscript(id) : null, ended: false });
+  }
+
+  /**
+   * A tool call returned. A task it started that the result says goes on (a shell's "running in background
+   * with ID", a Bash "moved to the background", an async Agent's launch) is in the background now, with the
+   * shell's output file when the result names it; any other task of the call ended with it. A KillShell /
+   * TaskStop that worked ends the task it names, in case no `task_notification` follows.
+   */
+  private taskCallEnded(ev: { callId: string; name: string; args?: unknown; isError: boolean; output: string; result?: unknown }): void {
+    let changed = false;
+    const out = ev.output ?? "";
+    const r: Rec = ev.result && typeof ev.result === "object" ? (ev.result as Rec) : {};
+    const head = out.slice(0, RESULT_HEAD);
+    const shell = SHELL_BACKGROUND.exec(head) ?? SHELL_MOVED.exec(head);
+    const launched = AGENT_LAUNCHED.exec(head);
+    const async = r.isAsync === true || r.status === "async_launched" || launched !== null;
+    const id = ev.isError ? null
+      : typeof r.backgroundTaskId === "string" ? r.backgroundTaskId
+      : shell ? shell[1]!
+      : async ? (typeof r.agentId === "string" ? r.agentId : launched?.[1] ?? null)
+      : null;
+    if (id && !this.bgTasks.has(id) && !this.bgDone.has(id)) { // a CLI that sent no task_started for it
+      const agent = !shell && typeof r.backgroundTaskId !== "string";
+      const args: Rec = ev.args && typeof ev.args === "object" ? (ev.args as Rec) : {};
+      const title = String(args.description ?? (agent ? "Sub-agent" : args.command ?? "Shell command")).split("\n")[0]!.slice(0, 200);
+      this.addTask({ id, kind: agent ? "agent" : "shell", title, callId: ev.callId, file: agent ? this.agentTranscript(id) : null, ended: false });
+    }
+    for (const t of [...this.bgTasks.values()]) {
+      if (t.id === id) {
+        if (!t.ended) { t.ended = true; changed = true; }
+        const file = t.kind === "shell" ? OUTPUT_FILE.exec(out)?.[1] ?? null : null;
+        if (file && t.file !== file) { t.file = file; changed = true; }
+      } else if (t.callId === ev.callId && !t.ended) this.bgTasks.delete(t.id); // it ran in the foreground and ended with its call
+    }
+    if (TASK_STOPPERS.has(ev.name) && !ev.isError) {
+      const args = JSON.stringify(ev.args ?? {});
+      for (const t of [...this.bgTasks.values()]) if (args.includes(t.id)) { this.taskDone(t.id); changed = true; }
+    }
+    if (changed) this.emitBackground();
+  }
+
+  /** A task to follow. The first one marks where the transcript is to be checked from for task ends. */
+  private addTask(t: Task): void {
+    if (!this.bgTasks.size || !this.bgMark) this.bgMark = this.file ? { file: this.file, at: this.transcriptSize(this.file) } : null;
+    this.bgTasks.set(t.id, t);
+  }
+
+  private transcriptSize(file: string): number {
+    try {
+      return statSync(file).size;
+    } catch {
+      return 0; // not written yet: it starts at 0
+    }
+  }
+
+  /**
+   * The ends the live stream missed: Claude Code can deliver a task's `<task-notification>` only to the session
+   * transcript (a queued message a turn absorbs), with no `task_notification` record. A listed task whose
+   * `<task-id>` the transcript names since the last check has ended. Only the complete lines appended since then
+   * are read (at most BG_TAIL), at a turn's end and every BG_CHECK_MS while the list isn't empty.
+   */
+  private checkTranscript(): void {
+    const file = this.file;
+    if (!file || ![...this.bgTasks.values()].some((t) => t.ended)) return;
+    const mark = this.bgMark?.file === file ? this.bgMark : { file, at: 0 }; // a new session (/clear): its transcript from its start
+    let text: string;
+    try {
+      const fd = openSync(file, "r");
+      try {
+        const size = fstatSync(fd).size;
+        let from = mark.at > size ? 0 : mark.at;
+        if (size - from > BG_TAIL) from = size - BG_TAIL;
+        if (size <= from) return;
+        const buf = Buffer.allocUnsafe(size - from);
+        const n = readSync(fd, buf, 0, buf.length, from);
+        const nl = n > 0 ? buf.lastIndexOf(10, n - 1) : -1;
+        if (nl < 0) return; // no complete line yet: read again next time
+        this.bgMark = { file, at: from + nl + 1 };
+        text = buf.toString("utf8", 0, nl);
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      return;
+    }
+    let changed = false;
+    for (const m of text.matchAll(TASK_ID)) if (this.bgTasks.get(m[1]!)?.ended && this.taskDone(m[1]!)) changed = true;
+    if (changed) this.emitBackground();
+  }
+
+  /** A task that ended: out of the list, and never taken for a new one when its call's result comes after. */
+  private taskDone(id: string): boolean {
+    this.bgDone.add(id);
+    if (this.bgDone.size > 200) this.bgDone.delete(this.bgDone.values().next().value!);
+    return this.bgTasks.delete(id);
+  }
+
+  /** A sub-agent's transcript: `<session>/subagents/agent-<id>.jsonl` beside the session's own. */
+  private agentTranscript(id: string): string | null {
+    return this.file && /\.jsonl$/.test(this.file) && /^[\w-]+$/.test(id) ? `${this.file.slice(0, -6)}/subagents/agent-${id}.jsonl` : null;
+  }
+
+  /** The `background` event, when the list (the tasks whose call returned) changed. */
+  private emitBackground(): void {
+    const tasks: BackgroundTask[] = [...this.bgTasks.values()].filter((t) => t.ended).map(({ ended: _, ...t }) => t);
+    // The transcript is checked for their ends while some run.
+    if (tasks.length && !this.bgTimer) {
+      this.bgTimer = setInterval(() => this.checkTranscript(), BG_CHECK_MS());
+      this.bgTimer.unref();
+    } else if (!tasks.length && this.bgTimer) {
+      clearInterval(this.bgTimer);
+      this.bgTimer = null;
+    }
+    const key = JSON.stringify(tasks);
+    if (key === this.bgSent) return;
+    this.bgSent = key;
+    this.emit({ type: "background", tasks });
   }
 
   /** No bash output streams; a foreground Bash over ~3 s becomes a task whose output we poll. */

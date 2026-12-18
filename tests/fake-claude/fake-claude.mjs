@@ -310,6 +310,34 @@ async function runTool(step, ctx) {
     return;
   }
   const meta = { permission_decision: { decision: "accept", source: decision.source ?? "user_temporary" } };
+  if (step.background) {
+    // run_in_background: the call answers at once with the task's id and its output file; the task goes on,
+    // past the turn's end, and ends with a task_notification. An interrupt doesn't stop it.
+    const bgId = `bbg${msgIndex}`;
+    const file = join(configDir, "tasks", `${bgId}.output`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "");
+    out({ type: "system", subtype: "task_started", task_id: bgId, tool_use_id: id, description: input.description ?? name, task_type: "local_bash", ...base() });
+    toolResult(id, `Command running in background with ID: ${bgId}. Output is being written to: ${file}`, false, { stdout: "", stderr: "", interrupted: false, backgroundTaskId: bgId }, meta);
+    const bg = step.background;
+    void (async () => {
+      for (const line of bg.lines ?? []) {
+        await new Promise((r) => setTimeout(r, (bg.everyMs ?? 300) / SPEED));
+        appendFileSync(file, line + "\n");
+      }
+      // Its end: a task_notification on stdout; or ("notify") only the <task-notification> message, queued in the
+      // transcript ("transcript") or waking the agent ("wake"), as the real CLI sometimes does.
+      const note = `<task-notification>\n<task-id>${bgId}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<output-file>${file}</output-file>\n<status>completed</status>\n<summary>Background command "${input.description ?? name}" completed (exit code 0)</summary>\n</task-notification>`;
+      if (bg.notify === "transcript") {
+        if (!replayPath) appendFileSync(transcript, JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: now(), sessionId, content: note }) + "\n");
+      } else if (bg.notify === "wake") {
+        if (busy) later.push({ content: note });
+        else void runTurn({ content: note });
+      } else out({ type: "system", subtype: "task_notification", task_id: bgId, tool_use_id: id, status: "completed", summary: "done", output_file: file, ...base() });
+    })();
+    foldSteers(ctx);
+    return;
+  }
   let taskId = null;
   if (step.task) {
     taskId = `bfake${msgIndex}`;

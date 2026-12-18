@@ -59,6 +59,10 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
   - `"withdrawAfterMs"`: the CLI withdraws the ask with `control_cancel_request`.
   - `"task": { "lines": [...], "everyMs" }`: a long Bash.
     - It emits `task_started`, then answers `get_task_output` with the output so far, then `task_notification`.
+  - `"background": { "lines": [...], "everyMs" }`: a Bash with `run_in_background`.
+    - It emits `task_started`, and the call answers at once: `Command running in background with ID: <id>. Output is being written to: <file>` (`$CLAUDE_CONFIG_DIR/tasks/<id>.output`), with `backgroundTaskId`.
+    - The lines go to that file, one per `everyMs`, past the turn's end (an interrupt doesn't stop them); then `task_notification` (no `<task-notification>` wake-up message).
+    - `"notify"`: the end comes only as the `<task-notification>` message, no `task_notification`: `"transcript"` appends it to the transcript as a `queue-operation` (as the real CLI does when a turn absorbs it); `"wake"` starts a turn with it (replayed on stdout, after the running turn if any).
   - `"durationMs"`: the tool takes this long.
 - `{ "subagent": { "description", "type", "prompt", "steps": [{ "tool" … } | { "text" } | { "sleep": ms }], "report", "background" } }`: an `Agent` call with nested records (`parent_tool_use_id`), a subagent transcript, and a report.
   - Live, a nested tool result carries no `tool_use_result`, as the real CLI's don't. The transcript has `toolUseResult`.
