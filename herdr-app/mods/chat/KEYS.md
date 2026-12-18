@@ -52,6 +52,14 @@ on an approval card with nothing typed it answers. Shift+Enter is always a new
 line. If you unbind `steer` (or move it to another chord), Enter in the composer
 types a new line.
 
+## Copying
+
+On macOS ⌘C copies the text you selected in the chat's messages (an answer,
+your message, a thinking block, a dialog's text) wherever the keyboard is in
+the chat, the composer included. Text selected in the composer, while it has
+the keyboard, is the composer's to copy. A code block or a tool's output
+copies its own selection. With nothing selected, ⌘C does nothing.
+
 ## Cards
 
 With nothing typed in the composer, a card the agent waits on takes the keys:
