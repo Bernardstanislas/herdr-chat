@@ -77,7 +77,7 @@ These are refined after the Claude and Codex research.
 |---|---|---|---|---|---|---|
 | `steer`, `followUp` | yes | yes | yes | no (the host holds mid-run messages) / yes | no (as Antigravity; omp's `_session/steering` is untested) / yes | no (as Antigravity) / yes |
 | `thinkingLevels` | off…xhigh | the model's efforts | the model's efforts | the model's thought levels | its `thinking` option's levels (off, auto, the model's) | none |
-| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto (+ Bypass when the user opted in: settings default to it, or `claude.args` carry the bypass flag) | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan | yes: Default, Plan | yes: its modes (Code, Ask, Plan, Bypass…), from its session |
+| `permissions` + `permissionModes` | no (Pi has no approvals) | yes: Ask, Accept edits, Plan, Auto (+ Bypass when the user opted in: settings or `HERDR_CHAT_CLAUDE_MODE` default to it, or `claude.args` carry the bypass flag; in Bypass the host answers the CLI's leftover permission checks itself) | yes: Ask first, Read only, Auto, Auto-review, Full access, Plan | yes: Ask, Accept edits, Auto, Plan | yes: Default, Plan | yes: its modes (Code, Ask, Plan, Bypass…), from its session |
 | `extensionUi` (statuses, widgets) | yes | no | no | no | no |
 | `compact` / `compactInstructions` | yes / yes | yes / yes | yes / no | no / no | no / no | no / no |
 | `rename`, `fork` | yes | yes | yes | no | no (ACP's session/fork copies a whole session; /fork needs a message to fork before) | no |

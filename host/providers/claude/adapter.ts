@@ -46,6 +46,8 @@ const INTERRUPT_MS = () => num(process.env.HERDR_CHAT_CLAUDE_INTERRUPT_MS, 8_000
 const POLL_MS = () => num(process.env.HERDR_CHAT_CLAUDE_POLL_MS, 1_000);
 /** How long an in-process /clear may take before the CLI is restarted instead. */
 const CLEAR_MS = () => num(process.env.HERDR_CHAT_CLAUDE_CLEAR_MS, 15_000);
+/** The permission mode a chat starts in, over the user's `permissions.defaultMode`. */
+const MODE_ENV = () => process.env.HERDR_CHAT_CLAUDE_MODE?.trim() || null;
 /** A model without its context suffix: `opus[1m]` → `opus`, `claude-opus-5-5[1m]` → `claude-opus-5-5`. */
 const withoutContext = (model: string) => model.replace(/\[[^\]]+\]$/, "");
 /** A supportedModels entry's name as the chip and picker show it: "Sonnet 5.5 (recommended)" → "Sonnet 5.5". */
@@ -111,12 +113,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.opts = { ...opts, args };
     const s = readUserSettings();
     this.effort = s.effortLevel && EFFORT_LEVELS.includes(s.effortLevel) ? s.effortLevel : null;
-    // Bypass is offered only to a user who opted in: their default is bypass, or their `claude.args` already
-    // allow it; never when their settings disable it. The CLI then launches with ALLOW_BYPASS (start()).
-    this.allowBypass = !s.bypassDisabled && (s.defaultMode === BYPASS.id || args.some((a) => BYPASS_FLAGS.includes(a)));
+    // The mode a chat starts in: HERDR_CHAT_CLAUDE_MODE (settings.json `claude.env`, or a chat's hostEnv) over
+    // the user's default, for chats that should start elsewhere than the terminal does.
+    const want = MODE_ENV() || s.defaultMode;
+    // Bypass is offered only to a user who opted in: their default (or HERDR_CHAT_CLAUDE_MODE) is bypass, or
+    // their `claude.args` already allow it; never when their settings disable it. The CLI then launches with
+    // ALLOW_BYPASS (start()).
+    this.allowBypass = !s.bypassDisabled && (want === BYPASS.id || s.defaultMode === BYPASS.id || args.some((a) => BYPASS_FLAGS.includes(a)));
     this.capabilities.permissionModes = this.allowBypass ? [...CLAUDE_PERMISSION_MODES, BYPASS] : [...CLAUDE_PERMISSION_MODES];
-    // The user's default may be anything (even "auto"); pass it explicitly, and never a mode we don't offer.
-    const want = s.defaultMode;
+    // The default may be anything (even "auto"); pass it explicitly, and never a mode we don't offer.
     this.permissionMode = want && this.capabilities.permissionModes.some((m) => m.id === want) ? want : "default";
   }
 
@@ -542,6 +547,13 @@ export class ClaudeAdapter implements ProviderAdapter {
           ],
         },
       });
+      return;
+    }
+    // Bypass promises no prompts, but Claude Code still asks for a few checks it won't skip (a Bash command it
+    // can't parse for certain: "dangerous rm operation not ruled out"). The person chose no prompts: allowed
+    // here, without a card. Questions and plan approval (above) still ask.
+    if (this.mapper.permissionMode === BYPASS.id) {
+      this.reply(id, { behavior: "allow", updatedInput: input, ...(typeof r.tool_use_id === "string" ? { toolUseID: r.tool_use_id } : {}) });
       return;
     }
     const rules = this.alwaysRules(r);
