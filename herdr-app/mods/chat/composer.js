@@ -100,7 +100,7 @@ export class Composer {
     this.ta.on("focus", (_e, cx) => { this.focused = true; cx.notify(); });
     this.ta.on("blur", (_e, cx) => { this.focused = false; cx.notify(); });
     this.onPasteOther = onPasteOther;
-    this.onPaste = onPaste ?? null; // true: it took the paste (a chat on another machine: main.js pasteToMachine)
+    this.onPaste = onPaste ?? null; // true: it took the paste (main.js pasteToMachine, pasteFiles)
     this.ta.on("paste_other", (_e, cx) => this.onPasteOther?.(cx));
   }
 

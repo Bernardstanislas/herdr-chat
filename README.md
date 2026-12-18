@@ -103,7 +103,8 @@ window to "add the mod at github.com/ChmaraX/herdr-chat".
 1. **Open a chat.** ⌘I, then **P**i, **C**laude Code or Code**X**. It opens
    in a new tab, in the focused terminal's folder.
 2. **Talk to it.** Enter sends. `@` finds files; paste or drop an image to
-   attach it. While it works, Enter steers and ⌥Enter queues; Esc stops.
+   attach it (files copied in Finder or a file manager are attached too, not
+   pasted as their name). While it works, Enter steers and ⌥Enter queues; Esc stops.
 3. **Pick a model or effort.** Click the chips under the composer, or
    `/model` and `/thinking`.
 4. **Approve.** An approval card takes 1, 2 or 3: allow once, always, deny.

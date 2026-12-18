@@ -22,7 +22,7 @@ import { GitWatch } from "./git.ts";
 import type { GitState } from "./git.ts";
 import { SessionCatalog } from "./sessions.ts";
 import type { SessionList } from "./sessions.ts";
-import { loadImages } from "./clipboard.ts";
+import { clipboardFiles, loadImages } from "./clipboard.ts";
 import type { Attachments } from "./attachments.ts";
 import type { ImageFile } from "./imagesize.ts";
 import { Renderer, diffLines, warmRender } from "./render.ts";
@@ -1526,6 +1526,11 @@ export class Chat {
     return (await this.opts.attachments.fromClipboard()) ?? { path: null };
   }
 
+  /** clipboard_files: the files the clipboard holds (copied in a file manager, a screenshot tool's file), for a paste to attach them. */
+  async clipboardFilesOp(): Promise<{ files: string[] }> {
+    return { files: await clipboardFiles() };
+  }
+
   /** detach_image: the chip's ✕. A held or queued message that lists the image keeps it (a guard for other clients: protocol.md "Attachments"). */
   detachImage(path: string): Record<string, never> {
     if (![...this.held, ...this.unconfirmed.values()].some((m) => m.images.includes(path))) this.opts.attachments.remove(path);
@@ -1806,6 +1811,8 @@ export class Chat {
         return this.filesOp(a.query, a.limit);
       case "clipboard_image":
         return this.clipboardImage();
+      case "clipboard_files":
+        return this.clipboardFilesOp();
       case "attach_image":
         return this.opts.attachments.fromFile(String(a.path ?? ""));
       case "detach_image":

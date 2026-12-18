@@ -202,3 +202,33 @@ test("clipboard command on Linux: copied files first (text/uri-list, existing fi
   offer({ "text/plain": "just text" });
   assert.deepEqual(clip(), { files: [], image: null });
 });
+
+// clipboard_files: a paste of files copied in a file manager attaches them (the composer asks before pasting text
+// that could name a file). Linux: the clipboard's text/uri-list, existing regular files only.
+test("clipboard_files on Linux: the copied files (text/uri-list, existing files only); none for text or an image", { skip: POSIX_ONLY }, async () => {
+  const bin = binDir();
+  const dir = mkdtempSync(join(tmpdir(), "herdr-chat-clip-"));
+  // A wl-paste that answers by type: dir/types for --list-types, dir/<type with / as _> for --type <type>.
+  writeFileSync(join(bin, "wl-paste"), `#!/bin/sh\nfor a; do last=$a; done\n[ "$1" = --list-types ] && exec /bin/cat '${dir}/types'\nexec /bin/cat "${dir}/$(printf %s "$last" | /usr/bin/tr / _)"\n`, { mode: 0o755 });
+  const offer = (types: Record<string, Buffer | string>) => {
+    writeFileSync(join(dir, "types"), Object.keys(types).join("\n") + "\n");
+    for (const [t, data] of Object.entries(types)) writeFileSync(join(dir, t.replace("/", "_")), data);
+  };
+  const h = await linuxHost("clipboard-files", { PATH: bin, WAYLAND_DISPLAY: "wayland-test", DISPLAY: "" });
+  try {
+    const c = h.client;
+    await c.waitFor(idle, 10_000);
+    const a = join(dir, "notes one.txt");
+    const b = join(dir, "shot.png");
+    writeFileSync(a, "hello");
+    writeFileSync(b, makePng(3, 2));
+    offer({ "text/uri-list": `file://${encodeURI(a)}\r\nfile://${dir}/gone.txt\r\nfile://${encodeURI(b)}\r\n`, "text/plain": b });
+    assert.deepEqual(await c.req("clipboard_files"), { files: [a, b] }, "the files, a missing one left out");
+    offer({ "text/plain": "just text", "image/png": makePng(4, 3) });
+    assert.deepEqual(await c.req("clipboard_files"), { files: [] }, "an image is no file");
+    offer({ "text/plain": dir });
+    assert.deepEqual(await c.req("clipboard_files"), { files: [] }, "a folder's path as text is no file");
+  } finally {
+    await h.stop();
+  }
+});
