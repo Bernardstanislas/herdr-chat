@@ -136,19 +136,21 @@ same shape as `keys.default.json` in this folder, and goes over the defaults
   debug dump lists the error under `keyErrors`, along with a chord you bound
   to two actions.
 
-Follow-ups first: Enter queues a follow-up while the agent works, and ⌥↩
-steers now (with the agent idle, both send at once):
+Follow-ups first: Enter queues a follow-up while the agent works, and ⌘↩
+or ⌥↩ steers now (with the agent idle, all of them send at once):
 
 ```json
 {
   "followUp": "enter",
-  "steerNow": "alt-enter"
+  "steerNow": ["cmd-enter", "alt-enter"]
 }
 ```
 
 `followUp` takes Enter from `steer`, and `steerNow` takes ⌥↩ from `followUp`,
 so `steer` (a steer that waits for the agent's next step instead of stopping
-the current one) is left unbound: give it another chord to keep it.
+the current one) is left unbound: give it another chord to keep it. The first
+chord of an action is the one the hint line shows ("⌘↩ steers now"). On Linux
+write `ctrl-enter` for `cmd-enter`. Shift+Enter stays the new line.
 
 Pi's TUI keys, for example:
 
