@@ -1072,6 +1072,25 @@ export default class HerdrChat extends View {
   // uploadFiles), then placed as a drop's are. With neither, the text is pasted as it is. The clipboard
   // is read by this machine's host program (`herdr-chat-host clipboard`, its macOS, Linux and Windows code).
   pasteToMachine(text, cx) {
+    // The chip spins from the keypress on: at once with no text (an image, most likely), else after 250 ms
+    // (pasting text, which needs no chip, is done by then). Taken away meanwhile, the paste is dropped.
+    const m = machine();
+    const wait = { path: null, size: null, label: "Pasted image", pending: true, note: `Sending to ${m}…` };
+    const show = (cx) => {
+      if (wait.settled) return;
+      wait.shown = true;
+      this.composer.chips.push(wait);
+      this.debug.mark();
+      cx.notify();
+    };
+    if (text) cx.timer.after(250, show);
+    else show(cx);
+    const settle = () => {
+      wait.settled = true;
+      const i = this.composer.chips.indexOf(wait);
+      if (i >= 0) this.composer.chips.splice(i, 1);
+      return !wait.shown || i >= 0; // false: the person took the chip away
+    };
     cx.spawn(async (cx) => {
       let got = { files: [], image: null };
       try {
@@ -1086,9 +1105,12 @@ export default class HerdrChat extends View {
         if (!text) this.flash(`Can't read the clipboard: ${message(e)}`, cx);
       }
       const files = got.files?.length ? got.files : got.image ? [got.image] : [];
-      if (!files.length) {
-        if (text) this.composer.ta.replace(text);
-        else this.flash("The clipboard has no file or image", cx);
+      const wanted = settle();
+      if (!files.length || !wanted) {
+        // A chip taken away meanwhile: nothing is pasted.
+        if (wanted && text) this.composer.ta.replace(text);
+        else if (wanted) this.flash("The clipboard has no file or image", cx);
+        if (got.image) fs.unlink(got.image).catch(() => {});
         this.debug.mark();
         cx.notify();
         return;
