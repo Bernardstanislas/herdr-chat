@@ -97,7 +97,9 @@ New chat (⌘I) sets it from the focused space or terminal.
   reaches it through an ssh port forward on one shared ssh connection per
   machine (`ssh <machine>`, or `machines.<name>.ssh`; BatchMode: a key, no
   password). That's the one thing that isn't `hc`: the core has no port
-  forward.
+  forward. Each forward's local port is kept in the app's shared values
+  (`herdr-chat.forwards`), so after a restart of the app a chat reuses the
+  forward still open on that connection instead of adding one each time.
 - Pasting and dropping: the host can't read this computer's clipboard or
   files, so the chat sends them first, into `<cwd>/.context/` there (git
   ignores it through the repository's `info/exclude`). `herdr-chat-host

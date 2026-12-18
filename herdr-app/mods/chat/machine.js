@@ -10,7 +10,7 @@
 // - Files go through the machine's core (`hc exec --on`); the host's WebSocket, which listens on that
 //   machine's 127.0.0.1 only, through an ssh port forward (one shared ssh connection per machine).
 
-import { exec, home, props } from "herdr";
+import { exec, home, props, setShared, shared } from "herdr";
 
 /** The machine the chat's host runs on, or null for this one. */
 export function machine() {
@@ -48,6 +48,17 @@ const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 // ---- the host's port, through ssh ------------------------------------------------------------
 
 const forwards = new Map(); // "<ssh>:<port>" → the local port
+// The same, kept across the app's restarts (shared values are saved): a restart reuses a forward still open on
+// the shared connection instead of adding one. Without it, forwards piled up on the connection past ssh's open
+// files limit, and new chats stayed "Starting".
+const SAVED = "herdr-chat.forwards";
+const saved = () => shared(SAVED) ?? {};
+function save(key, local) {
+  const all = { ...saved() };
+  if (local) all[key] = local;
+  else delete all[key];
+  setShared(SAVED, all);
+}
 
 const controlPath = (ssh) => `${home()}/.ssh/herdr-chat-${String(ssh).replace(/[^\w.-]/g, "_")}.sock`;
 
@@ -59,9 +70,13 @@ const controlPath = (ssh) => `${home()}/.ssh/herdr-chat-${String(ssh).replace(/[
 export async function forwardPort(ssh, port) {
   const key = `${ssh}:${port}`;
   if (forwards.has(key)) return forwards.get(key);
+  const old = Number(saved()[key]) || 0;
   const script = [
-    `S=${q(controlPath(ssh))}; H=${q(ssh)}`,
-    `ssh -o ControlPath="$S" -O check "$H" >/dev/null 2>&1 || ssh -o BatchMode=yes -o ControlMaster=yes -o ControlPath="$S" -o ControlPersist=yes -o ServerAliveInterval=30 -fN "$H" </dev/null >/dev/null 2>&1 || { echo "ssh $H failed" >&2; exit 1; }`,
+    `S=${q(controlPath(ssh))}; H=${q(ssh)}; OLD=${old}`,
+    // The shared connection holds one open file per forward: it starts with room for many.
+    `ssh -o ControlPath="$S" -O check "$H" >/dev/null 2>&1 || (ulimit -n 4096 2>/dev/null; ssh -o BatchMode=yes -o ControlMaster=yes -o ControlPath="$S" -o ControlPersist=yes -o ServerAliveInterval=30 -fN "$H" </dev/null >/dev/null 2>&1) || { echo "ssh $H failed" >&2; exit 1; }`,
+    // The forward of an earlier run of the app, still listening: reused (a wrong one fails to connect, and is dropped).
+    `if [ "$OLD" -gt 0 ] && (exec 3<>"/dev/tcp/127.0.0.1/$OLD") 2>/dev/null; then echo "$OLD"; exit 0; fi`,
     `for i in 1 2 3 4 5 6 7 8; do P=$((20000 + RANDOM % 20000)); if ssh -o ControlPath="$S" -O forward -L "$P:127.0.0.1:${Number(port)}" "$H" >/dev/null 2>&1; then echo "$P"; exit 0; fi; done`,
     `echo "no free local port" >&2; exit 1`,
   ].join("\n");
@@ -69,6 +84,7 @@ export async function forwardPort(ssh, port) {
   const local = Number(r.stdout.trim());
   if (r.code !== 0 || !local) throw new Error(`the host's port on ${ssh}: ${(r.stderr || r.stdout).trim()}`);
   forwards.set(key, local);
+  if (local !== old) save(key, local);
   return local;
 }
 
@@ -78,6 +94,7 @@ export function dropForward(ssh, port) {
   const local = forwards.get(key);
   if (!local) return;
   forwards.delete(key);
+  save(key, null);
   exec("ssh", ["-o", `ControlPath=${controlPath(ssh)}`, "-O", "cancel", "-L", `${local}:127.0.0.1:${Number(port)}`, ssh]).catch(() => {});
 }
 
