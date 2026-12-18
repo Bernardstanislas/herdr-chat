@@ -1,7 +1,7 @@
 // What sits around the composer (visual-v2.md §1, §4): the footer row's
 // controls (model and thinking chips, the context meter, what runs in the background, the usage limits,
-// extension status chips with their "+N" popover), the widget trays, the queue
-// lanes, the plan strip, and the empty state's title.
+// extension status chips with their "+N" popover), the widget trays, the plan
+// strip, and the empty state's title. The queue lanes are queue.js.
 // Extension-agnostic: statuses and widgets are shown by key, as sent.
 
 import { div, svg } from "gpui-kit";
@@ -244,60 +244,6 @@ export function widgetTray(v, list, t) {
           .child(div().flex_none().text_size(10.5).text_color(t.dim).child(w.key)))
         .when(open, (e) => e.child(v_flex().px(10).pb(8).pl(29).gap(1).text_size(12).children(w.lines.map((l) => spans(l, t, t.muted)))));
     }));
-}
-
-// Queued steers and follow-ups: [label, text]. A subagent's report (an
-// `hc send`, queue.steeringFrom / followUpFrom, set by the host) says so:
-// "Report from t7 review".
-export function queueLabels(s) {
-  const label = (k, x, from) => (from ? [`Report from ${from}`, x.trim()] : [k, x]);
-  return [...s.queue.steering.map((x, i) => label("Steer", x, s.queue.steeringFrom?.[i])),
-    ...s.queue.followUp.map((x, i) => label("Follow-up", x, s.queue.followUpFrom?.[i]))];
-}
-
-// The two lanes just above the composer (protocol v3.2), each first in,
-// first out: steering (blue, the agent's next turn), then the follow-ups
-// (yellow, after this run). A row the host can take back (queue.*Removable)
-// opens for editing on a click, and has ×; a steer has ⇄ (to the follow-ups), a
-// follow-up a Steer button (it steers now: an agent that can stops its current step).
-// A report's row says who sent it.
-export function queueChips(v, s, t) {
-  const q = s.queue ?? {};
-  const lane = (kind, texts, ids, removable, from, color, iconName, title) => {
-    if (!texts?.length) return null;
-    const rows = texts.map((x, i) => {
-      const id = ids?.[i] ?? null;
-      const can = Boolean(id && removable?.[i]);
-      // ⇄ to the steering lane only for an agent that takes steers.
-      const movable = can && (kind === "steer" || s.capabilities?.steer !== false);
-      const who = from?.[i] ?? null;
-      const text = x.trim();
-      const btn = (name, tip, what) => div().id(`queued-${name}-${kind}-${i}`).flex_none().p(3).rounded(5).cursor_pointer().text_color(t.dim)
-        .hover((st) => st.text_color(t.foreground).bg(t.hover)).tooltip(tip)
-        .on_click((_e, cx) => { cx.stop_propagation(); v.control(`queue:${what}:${id}`, cx); })
-        .child(icon(name === "move" ? "arrow-left-right" : "x", 11.5));
-      return h_flex().id(`queued-${kind}-${i}`).min_h(26).pl(10).pr(4).gap(6).items_center().text_size(12)
-        .when(i > 0, (e) => e.border_t_1().border_color(alpha(color, 0.18)))
-        .when(can, (e) => e.cursor_pointer().hover((st) => st.bg(alpha(color, 0.1))).tooltip("Click to edit it in the composer")
-          .on_click((_e, cx) => v.control(`queue:edit:${id}`, cx)))
-        .when(Boolean(who), (e) => e.child(div().flex_none().text_color(t.dim).child(`Report from ${who}`)))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(text))
-        .when(movable && kind === "steer", (e) => e.child(btn("move", "Move to the follow-ups (after this run)", "move")))
-        .when(movable && kind !== "steer", (e) => e.child(div().id(`queued-move-${kind}-${i}`).flex_none().h(20).px(8).rounded(5)
-          .flex().items_center().text_size(11.5).text_color(t.ansi4).bg(alpha(t.ansi4, 0.12)).cursor_pointer()
-          .hover((st) => st.bg(alpha(t.ansi4, 0.22))).tooltip("Steer with it now (an agent that can stops its current step)")
-          .on_click((_e, cx) => { cx.stop_propagation(); v.control(`queue:move:${id}`, cx); }).child("Steer")))
-        .when(can, (e) => e.child(btn("remove", "Remove from the queue", "remove")));
-    });
-    return v_flex().w_full().rounded(10).border_1().border_color(alpha(color, 0.35)).bg(alpha(color, 0.07)).overflow_hidden()
-      .child(h_flex().h(22).px(10).gap(6).items_center().text_size(11).text_color(color)
-        .child(icon(iconName, 11)).child(div().child(title)).child(div().text_color(t.dim).child(texts.length > 1 ? `· ${texts.length}` : "")))
-      .children(rows);
-  };
-  const steer = lane("steer", q.steering, q.steeringIds, q.steeringRemovable, q.steeringFrom, t.ansi4, "corner-up-right", "Steer: next turn");
-  const follow = lane("followUp", q.followUp, q.followUpIds, q.followUpRemovable, q.followUpFrom, t.ansi3, "clock", "Follow-up: after this run");
-  if (!steer && !follow) return null;
-  return v_flex().w_full().gap(6).children([steer, follow].filter(Boolean));
 }
 
 // The plan strip, right above the composer: "2/5", a progress bar and the

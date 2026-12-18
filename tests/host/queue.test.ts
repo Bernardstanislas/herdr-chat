@@ -261,3 +261,46 @@ test("reconnect (pi): a client that connects mid-run sees the held follow-ups in
     await h.stop();
   }
 });
+
+test("reorder (pi): dropped follow-ups go in the new order, each whole (images, sender); a bad order changes nothing", async () => {
+  const h = await pi("q-reorder");
+  try {
+    const c = h.client;
+    const shot = join(h.cwd, "shot.png");
+    writeFileSync(shot, png(8, 8));
+    await c.req("send", { text: "work on it" });
+    await c.waitFor(running, 5000, "tool running");
+    await c.req("send", { text: "fu one", mode: "followUp" });
+    await c.req("send", { text: "fu two", images: [shot], mode: "followUp" });
+    await c.req("send", { text: "fu three", mode: "followUp", from: "t7 review" });
+    await c.waitFor((x) => x.state.queue.followUp.length === 3, 2000, "three held");
+    const [one, two, three] = c.state.queue.followUpIds;
+    const before = structuredClone(c.state.queue);
+
+    // A bad order is refused whole: the lane stays as it was.
+    await assert.rejects(c.req("queue_reorder", { order: [three, "gone", one, two] }), /no longer queued/);
+    await assert.rejects(c.req("queue_reorder", { order: [three, three, one, two] }), /twice/);
+    await assert.rejects(c.req("queue_reorder", { order: three }), /needs `order`/);
+    assert.deepEqual(c.state.queue, before);
+
+    assert.deepEqual(await c.req("queue_reorder", { order: [three, one, two] }), {});
+    await c.waitFor((x) => x.state.queue.followUp[0] === "fu three", 2000, "reordered");
+    const q = c.state.queue;
+    assert.deepEqual(q.followUp, ["fu three", "fu one", "fu two"]);
+    assert.deepEqual(q.followUpIds, [three, one, two], "the same messages, by the same ids");
+    assert.deepEqual(q.followUpFrom, ["t7 review", null, null], "the report keeps its sender");
+    assert.deepEqual(q.followUpRemovable, [true, true, true]);
+    // Left out of `order` (queued while the person dragged): it stays after the others.
+    assert.deepEqual(await c.req("queue_reorder", { order: [one, three] }), {});
+    await c.waitFor((x) => x.state.queue.followUp[0] === "fu one", 2000, "reordered again");
+    assert.deepEqual(c.state.queue.followUp, ["fu one", "fu three", "fu two"]);
+
+    await c.waitFor((x) => prompts(h).length === 4 && idle(x) && !x.state.queue.followUp.length, 20_000, "all three sent");
+    assert.deepEqual(prompts(h).map((p) => p.message), ["work on it", "fu one", "fu three", "fu two"], "sent in the new order, one per run");
+    const sent = c.items.filter((i: any) => i.kind === "user").map((i: any) => [i.text, i.from ?? null, i.imagePaths?.length ?? 0]);
+    assert.deepEqual(sent, [["work on it", null, 0], ["fu one", null, 0], ["fu three", "t7 review", 0], ["fu two", null, 1]]);
+    h.artifact("queue-reorder");
+  } finally {
+    await h.stop();
+  }
+});

@@ -8,7 +8,7 @@
 // (items → timeline rows: work groups, footers, activity), timeline (own
 // measured scroller), cards (rows), rich (blocks, code, diffs, output),
 // composer (text, keys, the card), chrome (footer controls, statuses,
-// widgets, queue, the plan strip, empty state), menus (slash/@ menus, pickers), dialogs,
+// widgets, the plan strip, empty state), queue (the lanes above the composer), menus (slash/@ menus, pickers), dialogs,
 // files (open in an editor), keymap (its key bindings, kept when Herdr rebuilds
 // the app's keymap), machine (a chat whose host runs on another machine: props.machine), debug (E2E dump).
 //
@@ -22,6 +22,7 @@
 //   picker:<n>, picker:scope:<n> (its scope tabs: /resume's folder/all, /model's accounts), copy:<itemId>, edit:<itemId>, open:<itemId>, enlarge:<itemId>:<k> (the viewer: viewer.js, its own viewer:… commands),
 //   enlarge:chip:<i>, chip-x:<i> (a composer image chip's thumbnail and ✕),
 //   widget:<key>, status:hide|show:<key>, queue:edit|move|remove:<message id> (a queued row),
+//   queue:reorder:<message id>:<index> (a follow-up dropped at that place in its lane),
 //   status:toggle-hidden, statuses (the +N popover), plan (opens or closes the plan strip's steps),
 //   handoff:return|show|close|cancel (the hand-off banner), conflict:go|take
 
@@ -42,7 +43,8 @@ import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
 import { buildRows, cardLive, defaultOpen, groupCards } from "./rows.js";
 import { space } from "./space.js";
-import { branchChip, emptyState, footerControls, planStrip, queueChips, queueLabels, widgetTray } from "./chrome.js";
+import { branchChip, emptyState, footerControls, planStrip, widgetTray } from "./chrome.js";
+import { queueChips, queueLabels } from "./queue.js";
 import { openFile } from "./files.js";
 import { linkTarget } from "./links.js";
 import { Composer } from "./composer.js";
@@ -1404,12 +1406,35 @@ export default class HerdrChat extends View {
     this.fire("set_thinking", { level: next }, cx);
   }
 
-  // A queued row (chrome.js queueChips): × removes it, ⇄ moves it to the other
-  // lane, a click takes it back into the composer (sending re-queues it).
-  queueRow(op, id, cx) {
-    const q = /** @type {{steeringIds?: (string | null)[]}} */ (this.store.state.queue);
+  // A queued row (queue.js queueChips): × removes it, Steer / Later moves it to the other
+  // lane, a click or the pencil takes it back into the composer (sending re-queues it), and
+  // a follow-up dropped by its grip goes to place `at` of its lane (queue_reorder).
+  queueRow(op, id, cx, at) {
+    const q = /** @type {{steeringIds?: (string | null)[], followUpIds?: (string | null)[]}} */ (this.store.state.queue);
     const lane = q?.steeringIds?.includes(id) ? "steer" : "followUp";
     if (op === "remove") return this.fire("queue_remove", { message: id }, cx);
+    if (op === "reorder") {
+      const ids = q?.followUpIds ?? [];
+      if (!ids.includes(id)) return this.flash("That message is no longer queued", cx);
+      const order = ids.filter((x) => x && x !== id);
+      order.splice(Math.max(0, Math.min(order.length, Number(at) || 0)), 0, id);
+      const welcome = this.conn.welcome;
+      cx.spawn(async (cx) => {
+        try {
+          await this.req("queue_reorder", { order }, cx);
+        } catch (e) {
+          // A host older than the mod (v3.15) has no queue_reorder: no grips until the next host.
+          if (/^Unknown op/.test(message(e))) {
+            this.noReorderFor = welcome;
+            this.flash(this.updater.canRestart(welcome)
+              ? "This chat's host predates reordering: /reload restarts it on the new version"
+              : "This chat's host is older than the chat: it can't reorder the queue", cx);
+          } else this.flash(`Couldn't reorder: ${message(e)}`, cx);
+        }
+        cx.notify();
+      });
+      return;
+    }
     if (op === "move") {
       const to = lane === "steer" ? "followUp" : "steer";
       this.flash(to === "steer" ? "Steering with it now" : "Moved to the follow-ups: it goes after this run", cx);
@@ -1428,6 +1453,11 @@ export default class HerdrChat extends View {
       });
     }
     this.log(`unknown queue control ${op}`);
+  }
+
+  // The follow-ups' grips: not on a host that answered queue_reorder with "Unknown op" (older than v3.15).
+  canReorder() {
+    return !this.noReorderFor || this.noReorderFor !== this.conn.welcome;
   }
 
   // A new chat tab beside this one: same agent, this folder, or `cwd` on `session` (/resume, another folder's).
@@ -2025,8 +2055,8 @@ export default class HerdrChat extends View {
           break;
         }
         if (what.startsWith("queue:")) {
-          const [, op, id] = what.split(":");
-          return this.queueRow(op, id, cx);
+          const [, op, id, at] = what.split(":");
+          return this.queueRow(op, id, cx, at);
         }
         if (what.startsWith("widget:")) {
           const k = what.slice(7);

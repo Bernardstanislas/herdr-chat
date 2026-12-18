@@ -806,3 +806,20 @@ background: { id: string;          // the agent's id for the task
 
 - **`clipboard_files` op.** `{files: string[]}`: what a file manager (Finder, Files) or a screenshot tool put on the clipboard, as paths. An older host answers "Unknown op": the composer pastes the text as before.
 - **The composer (mod only).** A paste (⌘V on macOS, a `PLATFORM.pasteChords` key elsewhere) whose clipboard text could name a file (a path, `file://…`, a bare file name with an extension) or that has no text asks `clipboard_files` first. Files there are attached as a drop's are: an image becomes a chip, any other file an `@` mention. Without files: the text is pasted, else the clipboard's image (`clipboard_image`). Any other text is pasted at once, without asking. A chip spins where the image will go while the host answers (at once with no text or an image's name, else after 200 ms, so a path pasted as text doesn't flash one); taken away meanwhile, the paste is dropped.
+
+## v3.15: reordering the follow-ups (additive)
+
+The follow-ups the host holds (v3.2) can be put in another order. The mod drags them by a grip on each row
+(`mods/chat/queue.js`); before, the only way was to take each out (`queue_edit`) and queue it again, which lost a
+report's sender.
+
+### Ops
+
+| op | args | data | notes |
+|---|---|---|---|
+| `queue_reorder` | `order: string[]` (ids from `state.queue.followUpIds`, in the new order) | `{}` | the held follow-ups take that order, each kept whole: text, images, `from`. Sent one per run as before, now in this order |
+
+- **What can move.** Only the follow-ups the host holds. The agent's own follow-ups (the lane's head, v3.2: `followUp` is the agent's, then the host's) stay where they are whatever `order` says: the agent takes them first. Their ids in `order` are allowed and ignored, so a client can send the whole lane as it shows it.
+- **Left out.** A held follow-up that `order` doesn't name (queued while the person dragged) keeps its place after the ones it names. An order that changes nothing sends no state.
+- **Errors**, and then nothing moves: an id that is in neither part of the lane, "That message is no longer queued" (as `queue_remove`: it was sent, taken back or removed meanwhile); an id named twice; `order` missing or not a list of strings.
+- **An older host** answers "Unknown op: queue_reorder". The mod then hides the grips for that host and says so; a host started after the install has them again (`/reload` restarts an outdated host, v3.5).
