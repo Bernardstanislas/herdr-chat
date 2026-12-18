@@ -614,8 +614,11 @@ export class ClaudeAdapter implements ProviderAdapter {
   async prompt(p: Prompt): Promise<{ disposition: Disposition }> {
     const proc = this.require();
     const uuid = p.id; // the CLI replays it on the echo
-    // The CLI's default priority sits behind a feature flag: always set it.
-    const priority: Priority = p.busy && p.mode === "followUp" ? "later" : "next";
+    // The CLI's default priority sits behind a feature flag: always set it. While it works: a follow-up waits
+    // for the run's end ("later"); a steer the person picked (mode "steer": a steer key, a queued row's Steer)
+    // stops the current step ("now": the reply being written is cut, a running shell goes to the background);
+    // "auto" (Enter, an `hc send` report) joins at the next tool boundary ("next") without stopping anything.
+    const priority: Priority = !p.busy ? "next" : p.mode === "followUp" ? "later" : p.mode === "steer" ? "now" : "next";
     this.mapper.sent.set(uuid, { uuid, text: p.text, images: p.images, priority, queued: p.busy, echoed: false, cancelled: false });
     const text = asSent(p);
     const content = p.images.length

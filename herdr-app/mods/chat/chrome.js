@@ -248,7 +248,8 @@ export function queueLabels(s) {
 // The two lanes just above the composer (protocol v3.2), each first in,
 // first out: steering (blue, the agent's next turn), then the follow-ups
 // (yellow, after this run). A row the host can take back (queue.*Removable)
-// opens for editing on a click, and has ⇄ (to the other lane) and ×.
+// opens for editing on a click, and has ×; a steer has ⇄ (to the follow-ups), a
+// follow-up a Steer button (it steers now: an agent that can stops its current step).
 // A report's row says who sent it.
 export function queueChips(v, s, t) {
   const q = s.queue ?? {};
@@ -271,8 +272,11 @@ export function queueChips(v, s, t) {
           .on_click((_e, cx) => v.control(`queue:edit:${id}`, cx)))
         .when(Boolean(who), (e) => e.child(div().flex_none().text_color(t.dim).child(`Report from ${who}`)))
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(text))
-        .when(movable, (e) => e.child(btn("move",
-          kind === "steer" ? "Move to the follow-ups (after this run)" : "Steer with it now (next turn)", "move")))
+        .when(movable && kind === "steer", (e) => e.child(btn("move", "Move to the follow-ups (after this run)", "move")))
+        .when(movable && kind !== "steer", (e) => e.child(div().id(`queued-move-${kind}-${i}`).flex_none().h(20).px(8).rounded(5)
+          .flex().items_center().text_size(11.5).text_color(t.ansi4).bg(alpha(t.ansi4, 0.12)).cursor_pointer()
+          .hover((st) => st.bg(alpha(t.ansi4, 0.22))).tooltip("Steer with it now (an agent that can stops its current step)")
+          .on_click((_e, cx) => { cx.stop_propagation(); v.control(`queue:move:${id}`, cx); }).child("Steer")))
         .when(can, (e) => e.child(btn("remove", "Remove from the queue", "remove")));
     });
     return v_flex().w_full().rounded(10).border_1().border_color(alpha(color, 0.35)).bg(alpha(color, 0.07)).overflow_hidden()

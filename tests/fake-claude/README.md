@@ -85,6 +85,7 @@ Text can use these placeholders: `{prompt}`, `{steers}` (the steers folded in so
 
 - **Mid-turn messages:**
   - `priority: "next"`: `command_lifecycle queued`. It is folded in at the next tool boundary (echo + `started`).
+  - `priority: "now"`: as `"next"` (the interrupt the real CLI does is not modelled; the tests check the priority the host sent).
   - `priority: "later"`: runs as its own turn after the `result`, without going idle in between.
 - **`interrupt`:** answers `{still_queued, cancelled}`; with `cancel_queued`, it emits `command_lifecycle cancelled` for each queued message. It then ends the turn as the CLI does: the tool result "doesn't want to proceed", then `[Request interrupted by user for tool use]`, then `result error_during_execution`, then idle.
 - **Local commands:**

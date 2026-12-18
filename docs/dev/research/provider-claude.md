@@ -206,6 +206,7 @@ Seen at `extra.jsonl:12`; the answer was "Red". `uuid` is ours to choose. It com
 
 **Steer or queue mid-turn.** Write another `user` record while a turn runs. `priority` (`sdk.d.ts:6652`) decides what happens:
 - `"next"`: folds into the running turn at the next tool boundary. One turn, one result: BANANA was answered in the same reply as the ping (`main.jsonl:213` → `245`). This was also the behaviour without a priority. The CLI's default depends on a feature flag (the `iwt()` function in the binary: `?"next":"later"`), so **always set it**.
+- `"now"`: interrupts the current step and runs at once: the reply being written is cut, a running shell command goes to the background. The host sends it for a steer the person picked (mode `steer`: a steer key, a queued follow-up's Steer); `auto` stays `"next"`.
 - `"later"`: a follow-up. It runs as its own turn after the current one: `command_lifecycle queued` → `started` → `completed`, and a separate `result` (`queue.jsonl:40,105-119`).
 - `"now"`: interrupts the turn and runs at once (`interrupt_send_now_v1`).
 - To take back one queued message: `control cancel_async_message {message_uuid}` (`sdk.d.ts:4018`).
@@ -367,7 +368,7 @@ Paseo does this (`agent.ts:6443-6500`, `transcript-history.ts`). The SDK's `getS
   - Dedupe the `can_use_tool` echo that `--replay-user-messages` produces: our own `control_response` comes back on stdout (`extra.jsonl:328`).
 - **`history.ts`.** Read the transcript (§3) and run it through the same item builder.
 - **`sessions.ts`.** List sessions from `~/.claude/projects/<enc(cwd)>/`, check the live registry, and handle rename/fork.
-- **Commands.** `prompt` → `user` with our uuid and a `priority` (`auto` means `next` while working, otherwise just send). `abort` → `interrupt{cancel_queued:true}`. `answer` → `control_response`. `setModel` → `set_model`. `setThinking` → `apply_flag_settings{effortLevel}`. `compact` → `/compact`. `newSession` → `/clear` in process (a restart if it doesn't finish). `switchSession` → restart with `--resume`. `setName` → `rename_session`. `tuiCommand` → `["claude","--resume",id]`.
+- **Commands.** `prompt` → `user` with our uuid and a `priority` (`auto` means `next` while working, `steer` means `now`, otherwise just send). `abort` → `interrupt{cancel_queued:true}`. `answer` → `control_response`. `setModel` → `set_model`. `setThinking` → `apply_flag_settings{effortLevel}`. `compact` → `/compact`. `newSession` → `/clear` in process (a restart if it doesn't finish). `switchSession` → restart with `--resume`. `setName` → `rename_session`. `tuiCommand` → `["claude","--resume",id]`.
 
 ### Pitfalls to copy (avoid the bug) or avoid
 

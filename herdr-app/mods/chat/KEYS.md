@@ -34,6 +34,7 @@ Konsole's Ctrl+Alt+T).
 |---|---|---|
 | `steer` | ↩ (`enter`) | Sends the message. While the agent works, it **steers**: the message joins the blue "Steer: next turn" lane and reaches the agent at its next step. |
 | `followUp` | ⌥↩ (`alt-enter`) | Sends the message. While the agent works, it **queues a follow-up**: the message waits in the yellow "Follow-up: after this run" lane and is sent when the run ends, one per run. |
+| `steerNow` | none | Sends the message. While the agent works, it **steers now**: an agent that can stops its current step for it (Claude Code cuts the reply it is writing and sends a running shell command to the background). Other agents take it as `steer` does. |
 | `model` | ⇧⌘M (`cmd-shift-m`) | Opens the model picker. Press it again to close the picker. |
 | `effort` | ⇧⌘T (`cmd-shift-t`) | Opens the thinking-level (effort) picker. |
 | `cycleEffort` | none | Switches to the next thinking level the model allows, wrapping around, and says it in the hint line ("Thinking: high"). It works only in the composer, and not while a menu is open. |
@@ -46,7 +47,7 @@ Konsole's Ctrl+Alt+T).
 | `focusComposer` | ⌘L (`cmd-l`) | Puts the keyboard back in the composer and closes an open picker. |
 | `newChat` | ⇧⌘N (`cmd-shift-n`) | Opens a new chat tab with the same agent in the same folder. |
 
-`steer` and `followUp` work in the composer only. In a menu Enter picks, and
+`steer`, `followUp` and `steerNow` work in the composer only. In a menu Enter picks, and
 on an approval card with nothing typed it answers. Shift+Enter is always a new
 line. If you unbind `steer` (or move it to another chord), Enter in the composer
 types a new line.
@@ -75,7 +76,9 @@ first. On each row you can:
 - click it: the text (and its images) goes back into the composer and leaves
   the queue. Sending puts it back: a follow-up back with the follow-ups, a
   steer as a steer;
-- ⇄: a follow-up steers now; a steer waits for the run's end instead;
+- Steer (on a follow-up): it steers now, as `steerNow` does: an agent that can
+  stops its current step for it;
+- ⇄ (on a steer): it waits for the run's end instead;
 - ×: remove it.
 
 Esc while the agent works stops it, and both lanes come back into the composer.
@@ -132,6 +135,22 @@ same shape as `keys.default.json` in this folder, and goes over the defaults
 - If a chord is invalid, only its own action loses its binding. The chat's
   debug dump lists the error under `keyErrors`, along with a chord you bound
   to two actions.
+
+Follow-ups first: Enter queues a follow-up while the agent works, and ⌘↩
+or ⌥↩ steers now (with the agent idle, all of them send at once):
+
+```json
+{
+  "followUp": "enter",
+  "steerNow": ["cmd-enter", "alt-enter"]
+}
+```
+
+`followUp` takes Enter from `steer`, and `steerNow` takes ⌥↩ from `followUp`,
+so `steer` (a steer that waits for the agent's next step instead of stopping
+the current one) is left unbound: give it another chord to keep it. The first
+chord of an action is the one the hint line shows ("⌘↩ steers now"). On Linux
+write `ctrl-enter` for `cmd-enter`. Shift+Enter stays the new line.
 
 Pi's TUI keys, for example:
 

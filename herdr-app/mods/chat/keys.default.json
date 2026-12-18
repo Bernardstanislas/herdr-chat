@@ -1,6 +1,7 @@
 {
   "steer": "enter",
   "followUp": "alt-enter",
+  "steerNow": null,
   "model": "cmd-shift-m",
   "effort": "cmd-shift-t",
   "cycleEffort": null,

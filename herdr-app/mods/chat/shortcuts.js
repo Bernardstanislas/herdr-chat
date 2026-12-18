@@ -17,6 +17,7 @@ import { keyLabel } from "./chord.js";
 export const SHORTCUTS = {
   steer: "Send; while the agent works, steer it (next turn)",
   followUp: "Send; while the agent works, queue a follow-up (after this run)",
+  steerNow: "Send; while the agent works, steer it now (an agent that can stops its current step)",
   model: "Choose the model",
   effort: "Choose the thinking level (effort)",
   cycleEffort: "Next thinking level (effort)",
@@ -40,7 +41,7 @@ const COMPOSER = ["HerdrChatEmpty > Input", "HerdrChatComposer > Input", "HerdrC
 // Sending is the composer's with text in it (or images): in a menu Enter picks,
 // on an empty composer with an approval card it answers (composer.js).
 const SENDING = ["HerdrChatEmpty > Input", "HerdrChatComposer > Input"];
-const ONLY = { cycleMode: COMPOSER, cycleEffort: COMPOSER, steer: SENDING, followUp: SENDING };
+const ONLY = { cycleMode: COMPOSER, cycleEffort: COMPOSER, steer: SENDING, followUp: SENDING, steerNow: SENDING };
 // The composer can't send without these: used when keys.default.json can't be read.
 const FALLBACK = { steer: "enter", followUp: "alt-enter" };
 
@@ -122,6 +123,15 @@ export function keyHint(a, { inFields = false } = {}) {
 
 // The first chord bound to an action, as written ("enter"); null when unbound.
 export const chordOf = (a) => map[a]?.[0] ?? null;
+
+// The actions that send (KEYS.md): `steer` (Enter by default), `followUp` (Alt+Enter), `steerNow` (unbound).
+export const SEND_ACTIONS = ["steer", "followUp", "steerNow"];
+
+// The sending action Enter does (the first bound to it), else null.
+export const enterAction = () => SEND_ACTIONS.find((a) => chordOf(a) === "enter") ?? null;
+
+// A sending action's key for the hint line: "Enter" for Enter, else its chord ("⌥↩"); null when unbound.
+export const sendKeyName = (a) => (chordOf(a) === "enter" ? "Enter" : keyHint(a));
 
 // "Model · /model · ⇧⌘M": a tooltip with the key when one is bound.
 export function withKey(text, a) {
