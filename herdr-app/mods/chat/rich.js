@@ -77,6 +77,17 @@ function edges(b) {
 
 // An assistant message's body.
 export function blocks(it, c) {
+  try {
+    return blockList(it, c);
+  } catch (err) {
+    // Mounting a retained block view the host has released throws (seen in the second after a reload of the
+    // mod): the chat forgets this item's views, draws it plain this once and makes them again.
+    if (!c.dropViews?.(it.id)) throw err;
+    return blockList(it, c);
+  }
+}
+
+function blockList(it, c) {
   const list = it.blocks?.length ? it.blocks : [{ type: "markdown", text: it.text ?? "" }];
   let prev = null;
   return v_flex().min_w(0).children(list.map((b, i) => {
