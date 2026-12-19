@@ -450,6 +450,12 @@ export default class HerdrChat extends View {
     if (this.flashText && Date.now() - this.flashText.at > 6000) { this.flashText = null; changed = true; }
     if (this.confirmClose && Date.now() - this.confirmClose > 10000) { this.confirmClose = null; changed = true; }
     if (this.store.state.dialog?.timeoutAt) changed = true;
+    if (this.lostViews) {
+      for (const e of this.lostViews) try { e.release(); } catch {} // most are released already
+      this.lostViews = null;
+      this.syncCode(cx);
+      changed = true;
+    }
     if (changed) { this.debug.mark(); cx.notify(); }
   }
 
@@ -820,6 +826,19 @@ export default class HerdrChat extends View {
       seen.add(id);
     }
     for (const [id, v] of this.outputViews) if (!seen.has(id)) { v.entity.release(); this.outputViews.delete(id); this.codeSel.delete(`out:${id}`); }
+  }
+
+  // An item's block views, one of them released by the host (rich.js blocks): out of the map now, so the
+  // render draws the item plain; released and made again on the next tick (not in render).
+  dropViews(id) {
+    const keys = [...this.codeViews.keys()].filter((k) => k.startsWith(`${id}:`));
+    for (const k of keys) {
+      (this.lostViews ??= []).push(this.codeViews.get(k).entity);
+      this.codeViews.delete(k);
+      this.codeSel.delete(k);
+    }
+    if (keys.length) this.log(`block views of ${id} released under the chat: made again`);
+    return keys.length > 0;
   }
 
   setCodeProps(key, b, cx) {
@@ -2608,7 +2627,7 @@ export default class HerdrChat extends View {
     return {
       t, mono: monoFont(), expanded: this.expanded, full: this.full, cwd: this.cwd, colW: this.colW(), now: Date.now(),
       codeBg: t.background, line: alpha(t.border, 0.7), hover: this.hover, activity: this.activity(),
-      codeView: (key) => this.codeViews.get(key)?.entity ?? null, outputView: (id) => this.outputViews.get(id)?.entity ?? null,
+      codeView: (key) => this.codeViews.get(key)?.entity ?? null, dropViews: (id) => this.dropViews(id), outputView: (id) => this.outputViews.get(id)?.entity ?? null,
       toggle: (id, cx) => this.toggle(id, cx), more: (id, cx) => this.more(id, cx),
       copy: (id, text, cx) => this.copy(id, text, cx), copied: (id) => this.copiedAt.has(id),
       enlarge: (p, size, cx) => this.enlarge(p, size, cx), svgSize: (p) => this.svgSize(p), traceThumb: (p, w, h) => this.thumbsSeen?.add(p, w, h),
