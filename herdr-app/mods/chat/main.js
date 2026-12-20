@@ -48,6 +48,7 @@ import { queueChips, queueLabels } from "./queue.js";
 import { openFile } from "./files.js";
 import { linkTarget } from "./links.js";
 import { Composer } from "./composer.js";
+import { Dictation } from "./dictation.js";
 import { Picker, menuView, slashItems, wheel as wheelMenu } from "./menus.js";
 import { DialogCard } from "./dialogs.js";
 import { Debug } from "./debug.js";
@@ -169,12 +170,16 @@ export default class HerdrChat extends View {
     });
     if (!this.cwd) this.cwd = p.cwd ?? null;
     this.updater = new Updater({ sub: Boolean(this.sub), remote: Boolean(machine()), log: (m) => this.log(m) }); // a host older than the install (update.js)
+    // settings.json's dictation program (dictation.js), read with the rest by the updater.
+    this.dictation = new Dictation({ cfg: () => this.updater.cfg, insert: (text, cx) => this.insertDictation(text, cx), flash: (m, cx) => this.flash(m, cx), log: (m) => this.log(m) });
     cx.spawn(async (cx) => { await this.updater.load(); this.debug.mark(); cx.notify(); });
     this.conn.start(cx);
     this.commands(cx);
     // Data, not animation: where the host pane is, a TUI that finished, a
     // dialog's countdown. Cheap when nothing changed (no notify).
     cx.timer.every(400, (cx) => this.tick(cx));
+    // A dictation's words so far (nothing to do when none runs).
+    cx.timer.every(200, (cx) => this.dictation.poll(cx));
     // A new host's pane is hidden, then labeled, in steps (keepHostHidden): until both are done the
     // steps are tried every 100 ms, not at the tick's 400, for FAST_MS after the chat opens or a new host
     // appears (then the tick goes on alone). Its own quiet and app-read waits still hold.
@@ -195,6 +200,15 @@ export default class HerdrChat extends View {
     this.logLines.push(`${new Date().toISOString().slice(11, 23)} ${m}`);
     if (this.logLines.length > 60) this.logLines.shift();
     this.debug?.mark();
+  }
+
+  // What was dictated (dictation.js): at the end of the composer's text, after a space.
+  insertDictation(text, cx) {
+    const now = this.composer.value.replace(/\s+$/, "");
+    this.composer.set(now ? `${now} ${text}` : text);
+    this.composer.focus();
+    this.debug.mark();
+    cx?.notify();
   }
 
   flash(text, cx) {
@@ -1383,6 +1397,9 @@ export default class HerdrChat extends View {
         this.composer.focus();
         break;
       case "newChat": return this.newChat(cx);
+      case "dictate":
+        if (this.sub) return this.flash("No dictation in a subagent's chat", cx);
+        return this.dictation.toggle(cx);
       default: this.log(`unknown shortcut ${a}`);
     }
     this.debug.mark();
@@ -2680,14 +2697,15 @@ export default class HerdrChat extends View {
     const hintText = this.flashText?.text ?? (s.dialog ? (s.dialog.method === "permission" ? "Answer above · Esc denies" : "Answer above · Esc cancels") : working
       ? [...sends.map((a) => sendKeyName(a) && `${sendKeyName(a)} ${doing[a]}`), "Esc stops"].filter(Boolean).join(" · ")
       : this.composer.focused && !this.composer.value ? [sendKey && `${sendKey} sends`, "Shift+Enter new line", "/ commands", "@ files", this.peekMode && "Esc closes"].filter(Boolean).join(" · ") : null);
-    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx) }))
+    const composer = Popup.new("composer-anchor", this.composer.view(t, { ...c, working, footer, action: (a, cx) => this.action(a, cx),
+      mic: !this.sub && this.dictation.available() ? this.dictation.button(t, keyHint("dictate")) : null }))
       .anchor("bottom_left").w_full()
       .when(Boolean(menu), (e) => e.content(div().w(this.colW()).pb(8).child(menu)));
     // Its height is in the dump: an open menu must not change it (an overlay, not the flow).
     const bottom = v_flex().id("chat-bottom").w_full().gap(8)
       .on_size_change((sz, cx) => { if (sz.height !== this.bottomH) { this.bottomH = sz.height; this.debug.mark(); } })
       .when(Boolean(s.dialog), (e) => e.child(this.dialog.view(s.dialog, s.dialogsPending, t, (k, v, cx) => this.answer(k, v, cx), c)))
-      .children([widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t)].filter(Boolean))
+      .children([widgetTray(this, above, t), queueChips(this, s, t), planStrip(this, s, t), this.dictation.strip(t)].filter(Boolean))
       .child(composer)
       .children([widgetTray(this, below, t)].filter(Boolean))
       // The hint line, and the branch at its right end.

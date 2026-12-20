@@ -38,7 +38,9 @@ export async function readConfig() {
   // `"cost": false` hides the cost (the footer's and each run's), `"limits": false` the usage limits chip (README "Configuration").
   // `machines.<name>`: what a chat on that machine (machine.js) uses there, over what remoteSetup finds.
   const machines = mine.machines && typeof mine.machines === "object" ? mine.machines : {};
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent, machines };
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent, machines,
+    // `dictation.command`: the program that listens (dictation.js), a path or an argv.
+    dictation: mine.dictation && typeof mine.dictation === "object" && !Array.isArray(mine.dictation) ? list(mine.dictation.command) : null };
 }
 
 // What a chat on another machine needs there, looked up once per machine: its home, its herdr-chat host
