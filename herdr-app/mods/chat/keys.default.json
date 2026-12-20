@@ -12,5 +12,6 @@
   "resume": "cmd-shift-r",
   "latest": "cmd-shift-b",
   "focusComposer": "cmd-l",
-  "newChat": "cmd-shift-n"
+  "newChat": "cmd-shift-n",
+  "dictate": "cmd-shift-space"
 }

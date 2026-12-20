@@ -199,6 +199,30 @@ script can open such a chat as a `chat` pane with `props.machine`, the
 machine's name in `hc machine ls`. A paste (⌘V) or a drop sends the files to
 `.context/` in the chat's folder there, which git ignores.
 
+## Dictation
+
+A microphone button in the composer (and the `dictate` shortcut, ⇧⌘Space) runs
+a dictation program of your choosing, on this computer. The chat has no speech
+model of its own: it starts the program, shows its progress above the composer,
+and puts what it prints at the end of the composer. Set it in settings.json:
+
+```json
+{ "dictation": { "command": "~/bin/my-dictation" } }
+```
+
+`command` is a path or an argv. The program is run as:
+
+- `<command> listen --state <file>`: listen until told to stop, then print the
+  text on stdout and exit 0. A non-zero exit with nothing printed is an error,
+  its last stderr line shown under the composer. While it listens it may write
+  `<file>` (JSON, replaced whole) with `phase` (`loading`, `listening`,
+  `transcribing`, `correcting`), `text` (the words so far), `level` (the voice,
+  0 to 1) and `secs`;
+- `<command> stop`: make the running `listen` stop (the button again, or the shortcut).
+
+One dictation runs at a time, across chats. Without `dictation` in settings.json
+there is no button.
+
 ## Limitations
 
 - **Chats on another machine** need herdr-chat and Node installed there, and

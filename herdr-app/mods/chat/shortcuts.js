@@ -29,6 +29,7 @@ export const SHORTCUTS = {
   latest: "Scroll to the latest message",
   focusComposer: "Focus the composer",
   newChat: "New chat in this folder, same agent",
+  dictate: "Dictate: start listening; again to stop and insert the text (settings.json \"dictation\")",
 };
 
 export const actionName = (a) => `herdrchat_k_${a}`;
