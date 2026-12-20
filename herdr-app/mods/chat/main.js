@@ -35,7 +35,7 @@ import { modPanes, readDoc } from "./place.js";
 import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SEND_ACTIONS, SHORTCUTS, actionName, enterAction, errors as keyErrors, keyHint, loadShortcuts, sendKeyName, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
-import { SEL_COPY, textSel } from "./selection.js";
+import { SEL_COPY, selectedText } from "./selection.js";
 import { Connection, NotTaken, hostArgv, readConfig, readRegistry, registeredHost, runsHost, stateDir } from "./connection.js";
 import { bare, fetchFile, full, machine, onThisMachine, uploadFiles } from "./machine.js";
 import { Store } from "./store.js";
@@ -1834,17 +1834,17 @@ export default class HerdrChat extends View {
     this.flash(`Copied ${text.length} character${text.length === 1 ? "" : "s"}`, cx);
   }
 
-  // ⌘C anywhere in the chat (selection.js textSel): the text selected in its prose, even with the keyboard
+  // ⌘C anywhere in the chat (selection.js selectedText): the text selected in its prose, even with the keyboard
   // in the composer. Text selected in the composer while it has the keyboard is the field's own copy (the
   // key goes on to it). With nothing selected nothing happens: going on, the key reached the app's
   // terminal.copy, an error with no terminal.
   selCopy(cx) {
     const r = this.composer.focused ? this.composer.ta.selected_range() : null;
     if (r && r.start !== r.end) return cx.propagate();
-    const text = textSel.text;
+    const text = selectedText();
     if (!text) return;
     cx.write_to_clipboard(text);
-    this.lastCopy = { id: `selection:${textSel.id}`, len: text.length, text: text.slice(0, 500) };
+    this.lastCopy = { id: "selection", len: text.length, text: text.slice(0, 500) };
     this.flash(`Copied ${text.length} character${text.length === 1 ? "" : "s"}`, cx);
   }
 

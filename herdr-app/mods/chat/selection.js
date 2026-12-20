@@ -13,22 +13,32 @@ import { PLATFORM } from "./platform.js";
 const COPY = "herdrchat_code_copy", CLEAR = "herdrchat_code_clear";
 export const SEL_COPY = "herdrchat_selcopy";
 
-// The text last selected in the chat's prose (a message, a thinking block, a dialog's text: rich.js
-// prose), for ⌘C wherever the keyboard is in the chat (main.js selCopy). ⌘C goes to what has the
-// keyboard: when that is the composer, not the message's text, the field's own copy, with nothing
-// selected in it, copied nothing. Each selectable text says here when its selection settles, and when
-// it's cleared. Shared by the chat's views (one module per mod), as the window's selection is.
-export const textSel = { id: null, text: null };
+// The text selected in the chat's prose (a message, a thinking block, a dialog's text: rich.js prose),
+// for ⌘C wherever the keyboard is in the chat (main.js selCopy). ⌘C goes to what has the keyboard: when
+// that is the composer, not the message's text, the field's own copy, with nothing selected in it,
+// copied nothing. Each selectable text says here when its selection settles, and when it's cleared.
+// A message is several TextViews (rich.js markdown: one per paragraph, list, heading), and a selection
+// dragged across them reports one part per TextView: ⌘C copies them all, in the chat's order (the order
+// they were last drawn: top to bottom), a blank line between two. Shared by the chat's views (one
+// module per mod), as the window's selection is.
+const parts = new Map(); // TextView id → its selected text
+const drawn = new Map(); // TextView id → when it was last drawn
+let draws = 0;
+
+export const drawnSel = (id) => { drawn.set(id, ++draws); };
 
 export const keepSel = (id) => (s, _cx) => {
-  if (s?.text) {
-    textSel.id = id;
-    textSel.text = s.text;
-  } else if (textSel.id === id) {
-    textSel.id = null;
-    textSel.text = null;
-  }
+  if (s?.text) parts.set(id, s.text);
+  else parts.delete(id);
 };
+
+// The selection as one text, or null when nothing is selected.
+export function selectedText() {
+  if (!parts.size) return null;
+  const ids = [...parts.keys()].sort((a, b) => (drawn.get(a) ?? 0) - (drawn.get(b) ?? 0));
+  return ids.map((id) => parts.get(id)).join("\n\n");
+}
+
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const before = (a, b) => a.r < b.r || (a.r === b.r && a.c <= b.c);
 const same = (a, b) => a.r === b.r && a.c === b.c;
@@ -38,7 +48,7 @@ const WORD = /[\p{L}\p{N}_$]/u;
 export function bindSelectKeys(cx) {
   cx.bind_keys([{ keystroke: "cmd-c", action: COPY, context: "HerdrChatCode" }, { keystroke: "ctrl-c", action: COPY, context: "HerdrChatCode" },
     { keystroke: "escape", action: CLEAR, context: "HerdrChatCode" }]);
-  // macOS: ⌘C copies the prose's selection (textSel) from anywhere in the chat: the chat, its texts and
+  // macOS: ⌘C copies the prose's selection (selectedText) from anywhere in the chat: the chat, its texts and
   // the composer's fields. Code and tool output keep theirs (HerdrChatCode is deeper, so it wins). Off
   // macOS Ctrl+C is the fields' copy and the chat's `stop`: a selection there copies as the app's does.
   if (PLATFORM.mac) {
