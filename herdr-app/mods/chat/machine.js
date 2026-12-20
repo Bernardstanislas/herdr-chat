@@ -10,36 +10,33 @@
 // - Files go through the machine's core (`hc exec --on`); the host's WebSocket, which listens on that
 //   machine's 127.0.0.1 only, through an ssh port forward (one shared ssh connection per machine).
 
-import { exec, home, props, setShared, shared } from "herdr";
+import { exec, home, setShared, shared } from "herdr";
 
-/** The machine the chat's host runs on, or null for this one. */
-export function machine() {
-  try {
-    const m = props()?.machine;
-    return typeof m === "string" && m ? m : null;
-  } catch {
-    return null;
-  }
+/**
+ * The machine a chat's props name, or null for this one. Read it once, in the view's init, and pass it on
+ * (`m` below): the app's props() is only this copy's during a call into it; after an await it can be
+ * another chat's (Herdr 0.1.21), and a chat on this machine then started its host on another one.
+ */
+export function machineOf(p) {
+  const m = p?.machine;
+  return typeof m === "string" && m ? m : null;
 }
 
-/** exec / readTextFile options that run on the chat's machine. */
-export const onMachine = () => (machine() ? { on: machine() } : undefined);
+/** exec / readTextFile options that run on machine `m`. */
+export const onMachine = (m) => (m ? { on: m } : undefined);
 
-/** An id as the machine's core knows it: "<machine>/t7" → "t7". */
-export function bare(id) {
-  const m = machine();
+/** An id as machine `m`'s core knows it: "<machine>/t7" → "t7". */
+export function bare(id, m) {
   return m && typeof id === "string" && id.startsWith(`${m}/`) ? id.slice(m.length + 1) : id;
 }
 
-/** An id of the machine's core as the app names it: "t7" → "<machine>/t7". */
-export function full(id) {
-  const m = machine();
+/** An id of machine `m`'s core as the app names it: "t7" → "<machine>/t7". */
+export function full(id, m) {
   return m && id && !String(id).includes("/") ? `${m}/${id}` : id;
 }
 
-/** Whether an app id (a tab, a pane, a terminal) is on the chat's machine. */
-export function onThisMachine(id) {
-  const m = machine();
+/** Whether an app id (a tab, a pane, a terminal) is on machine `m`. */
+export function onThisMachine(id, m) {
   return m ? String(id).startsWith(`${m}/`) : !String(id).includes("/");
 }
 
@@ -113,17 +110,17 @@ for f in "$@"; do
   printf '%s\n' "$dest"
 done`;
 
-/** Copies local files to the chat's folder on its machine (<cwd>/.context/): their paths there. */
-export async function uploadFiles(hc, cwd, files) {
-  const r = await exec("/bin/sh", ["-c", UPLOAD, "upload", hc || "hc", machine(), cwd, ...files], { timeout: 660_000 });
+/** Copies local files to the chat's folder on machine `m` (<cwd>/.context/): their paths there. */
+export async function uploadFiles(hc, m, cwd, files) {
+  const r = await exec("/bin/sh", ["-c", UPLOAD, "upload", hc || "hc", m, cwd, ...files], { timeout: 660_000 });
   if (r.code !== 0) throw new Error((r.stderr || r.stdout || `exit ${r.code}`).trim().split("\n").pop());
   return r.stdout.split("\n").filter(Boolean);
 }
 
-/** Copies a file of the chat's machine to `local` (its folder made). */
-export async function fetchFile(hc, path, local) {
+/** Copies a file of machine `m` to `local` (its folder made). */
+export async function fetchFile(hc, m, path, local) {
   const script = 'mkdir -p "$(dirname "$4")" && "$1" exec --on "$2" --timeout 120 -- cat -- "$3" > "$4.part" && mv "$4.part" "$4"';
-  const r = await exec("/bin/sh", ["-c", script, "fetch", hc || "hc", machine(), path, local], { timeout: 130_000 });
+  const r = await exec("/bin/sh", ["-c", script, "fetch", hc || "hc", m, path, local], { timeout: 130_000 });
   if (r.code !== 0) throw new Error((r.stderr || `exit ${r.code}`).trim().split("\n").pop());
   return local;
 }

@@ -8,18 +8,18 @@
 import { getDoc } from "./hostpane.js";
 import { full } from "./machine.js";
 
-// The app's layout document (the chat's machine's), or null (no hc, no core).
-export async function readDoc() {
-  return (await getDoc()).value;
+// The app's layout document (machine `m`'s, machine.js), or null (no hc, no core).
+export async function readDoc(m) {
+  return (await getDoc(m)).value;
 }
 
 // Every mod pane of `mod`: [{pane, tab, space, props}], with the app's ids (a chat on another machine
 // reads that machine's document: machine.js).
-export function modPanes(doc, mod) {
+export function modPanes(doc, mod, m) {
   const out = [];
   const walk = (space, tab, n) => {
     const c = n?.content;
-    if (c?.mod === mod) out.push({ pane: full(n.id), tab: full(tab), space: full(space), props: c.props ?? {} });
+    if (c?.mod === mod) out.push({ pane: full(n.id, m), tab: full(tab, m), space: full(space, m), props: c.props ?? {} });
     for (const ch of n?.children ?? []) walk(space, tab, ch);
   };
   for (const s of doc?.spaces ?? []) for (const t of s.tabs ?? []) walk(s.id, t.id, t.root);

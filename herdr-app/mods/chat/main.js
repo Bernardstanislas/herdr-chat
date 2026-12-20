@@ -35,7 +35,7 @@ import { getDoc, hideHost, locate } from "./hostpane.js";
 import { SHORTCUTS, actionName, chordOf, errors as keyErrors, keyHint, loadShortcuts, shortcuts, withKey } from "./shortcuts.js";
 import { keepKeys } from "./keymap.js";
 import { Connection, NotTaken, hostArgv, readConfig, readRegistry, registeredHost, runsHost, stateDir } from "./connection.js";
-import { bare, fetchFile, full, machine, onThisMachine, uploadFiles } from "./machine.js";
+import { bare, fetchFile, full, machineOf, onThisMachine, uploadFiles } from "./machine.js";
 import { Store } from "./store.js";
 import { Timeline } from "./timeline.js";
 import { lineOf, planProgress, row, samePlan, toolOutput } from "./cards.js";
@@ -81,6 +81,10 @@ export default class HerdrChat extends View {
       return;
     }
     this.chat = p.chat ?? "c-unknown";
+    // Read here, once: props() is this copy's only during a call into it, and after an await it can be
+    // another chat's (machine.js machineOf). Everything after init uses these.
+    this.props = p;
+    this.machine = machineOf(p);
     // A sub-agent's chat (docs/dev/research/subagent-chat.md): its host is another agent's child, started
     // with `hc run` (bin/herdr-chat-subagent), and is the parent's to end. This view never starts, kills,
     // restarts, hides or moves it. `peek`: the chat as the agents list's peek dialog (no place, no
@@ -140,7 +144,7 @@ export default class HerdrChat extends View {
       onChange: (cx) => { this.updateMenu(cx); this.debug.mark(); cx.notify(); },
       onPasteOther: (cx) => this.pasteImage(cx),
       // A chat on another machine: what the clipboard holds goes there first (pasteToMachine).
-      onPaste: (text, cx) => (machine() ? this.pasteToMachine(text, cx) : false),
+      onPaste: (text, cx) => (this.machine ? this.pasteToMachine(text, cx) : false),
       // req logs a failure. An older host has no detach_image: its chips aren't the chat's copies.
       // A paste still being saved has no file yet: pasteImage detaches the one that comes.
       onRemoveChip: (ch) => { if (ch.path) this.req("detach_image", { path: ch.path }).catch(() => {}); },
@@ -148,6 +152,7 @@ export default class HerdrChat extends View {
     });
     this.conn = new Connection({
       chat: this.chat,
+      machine: this.machine,
       cwd: this.cwd ?? home(),
       session: p.session ?? null,
       provider: this.provider,
@@ -162,7 +167,7 @@ export default class HerdrChat extends View {
       log: (m) => this.log(m),
     });
     if (!this.cwd) this.cwd = p.cwd ?? null;
-    this.updater = new Updater({ sub: Boolean(this.sub), remote: Boolean(machine()), log: (m) => this.log(m) }); // a host older than the install (update.js)
+    this.updater = new Updater({ sub: Boolean(this.sub), remote: Boolean(this.machine), log: (m) => this.log(m) }); // a host older than the install (update.js)
     cx.spawn(async (cx) => { await this.updater.load(); this.debug.mark(); cx.notify(); });
     this.conn.start(cx);
     this.commands(cx);
@@ -226,8 +231,8 @@ export default class HerdrChat extends View {
     this.placeTried = Date.now();
     cx.spawn(async (cx) => {
       try {
-        const doc = await readDoc();
-        this.docPanes = modPanes(doc, MOD);
+        const doc = await readDoc(this.machine);
+        this.docPanes = modPanes(doc, MOD, this.machine);
         this.docAt = Date.now();
         const live = this.docPanes.filter((x) => x.props?.chat === this.chat).find((x) => panes().some((p) => p.pane === x.pane));
         if (live) {
@@ -253,9 +258,9 @@ export default class HerdrChat extends View {
   // No layout document (no hc on PATH?): the host's tab label, else the only chat pane.
   guessPlace() {
     const mine = panes().filter((p) => p.mod === MOD);
-    const hostTab = full(this.conn.hostTerminal()?.labels?.["herdr.tab"]);
+    const hostTab = full(this.conn.hostTerminal()?.labels?.["herdr.tab"], this.machine);
     const pane = (hostTab && mine.find((p) => p.tab === hostTab)) || (mine.length === 1 ? mine[0] : null);
-    if (!pane || !onThisMachine(pane.tab)) return;
+    if (!pane || !onThisMachine(pane.tab, this.machine)) return;
     const space = spaces().find((sp) => sp.tabs.some((x) => x.id === pane.tab))?.id;
     if (!space) return;
     this.place = { pane: pane.pane, tab: pane.tab, space };
@@ -461,7 +466,7 @@ export default class HerdrChat extends View {
     }
     const term = this.conn.hostTerminal();
     if (term?.parent) return false; // a sub-agent is its parent's: never restarted from here
-    const label = full(term?.labels?.["herdr.tab"]); // the host's machine's own id
+    const label = full(term?.labels?.["herdr.tab"], this.machine); // the host's machine's own id
     const docTab = this.hide?.terminal === term?.address ? this.hide?.tab : null;
     const tab = label || docTab;
     if (!term || !tab || this.placeFrom !== "doc" || !this.place || tab === this.place.tab) return false;
@@ -547,8 +552,8 @@ export default class HerdrChat extends View {
     h.stale = false;
     cx.spawn(async (cx) => {
       try {
-        const { value } = await getDoc();
-        const at = locate(value, this.chat, term.address);
+        const { value } = await getDoc(this.machine);
+        const at = locate(value, this.chat, term.address, this.machine);
         h.checkedAt = Date.now();
         const was = h.hidden;
         h.pane = at.host?.pane ?? null;
@@ -563,7 +568,7 @@ export default class HerdrChat extends View {
           const recent = h.writes.filter((t) => Date.now() - t < 20000);
           if (recent.length >= 3) return this.fallbackHide(term, `the hidden flag didn't stick (${recent.length} writes in 20 s)`, cx);
           // The app's own change goes first; after ~20 s of that (a mismatch inStep can't explain), write anyway.
-          const r = await hideHost(this.place.tab, term.address, { force: Boolean(h.waitingSince) && Date.now() - h.waitingSince >= 20000, beforeWrite: () => this.beforeAppRead(term.address, cx) });
+          const r = await hideHost(this.machine, this.place.tab, term.address, { force: Boolean(h.waitingSince) && Date.now() - h.waitingSince >= 20000, beforeWrite: () => this.beforeAppRead(term.address, cx) });
           if (r.did === "waiting") {
             h.waits = (h.waits ?? 0) + 1;
             h.waitingSince ??= Date.now();
@@ -587,7 +592,7 @@ export default class HerdrChat extends View {
         if (!term.labels?.["herdr.tab"] && !h.labeling) {
           h.labeling = true;
           const { space, tab } = this.place;
-          const r = await hc(["label", term.address, `herdr.space=${bare(space)}`, `herdr.tab=${bare(tab)}`]);
+          const r = await hc(["label", term.address, `herdr.space=${bare(space, this.machine)}`, `herdr.tab=${bare(tab, this.machine)}`]);
           h.labeling = false;
           if (r.code !== 0) this.log(`hc label ${term.address}: ${(r.stderr || r.stdout).trim()}`);
           else this.log(`host ${term.address}: labeled for tab ${tab}`);
@@ -655,7 +660,7 @@ export default class HerdrChat extends View {
       if (term.labels?.["herdr.tab"] || f.labeled) return;
       f.labeled = true;
       const { space, tab } = this.place;
-      cx.spawn(async () => { await hc(["label", term.address, `herdr.space=${bare(space)}`, `herdr.tab=${bare(tab)}`]); });
+      cx.spawn(async () => { await hc(["label", term.address, `herdr.space=${bare(space, this.machine)}`, `herdr.tab=${bare(tab, this.machine)}`]); });
       return;
     }
     if (px === 0 || (f.resized === pane.pane && Date.now() - f.resizedAt < 3000)) return; // (px: what the document says)
@@ -723,27 +728,27 @@ export default class HerdrChat extends View {
   // their hosts end themselves when their pane goes (host/panewatch.ts). A chat on another machine sweeps nothing.
   sweepOrphans(cx) {
     this.sweptAt = Date.now();
-    if (machine()) return;
+    if (this.machine) return;
     cx.spawn(async () => {
       let doc;
-      try { doc = await readDoc(); } catch { return; }
+      try { doc = await readDoc(null); } catch { return; }
       if (!doc?.spaces) return;
-      this.docPanes = modPanes(doc, MOD);
+      this.docPanes = modPanes(doc, MOD, null);
       this.docAt = Date.now();
       const chats = new Set(this.docPanes.map((x) => x.props?.chat).filter(Boolean));
       const registries = new Map(); // chat → its registry entry, read once per sweep
       const toEnd = new Map(); // terminal → why it goes
       for (const t of terminals()) {
         const chat = t.labels?.["herdr-chat.chat"];
-        if (t.state !== "live" || !chat || !onThisMachine(t.address)) continue;
+        if (t.state !== "live" || !chat || !onThisMachine(t.address, null)) continue;
         // A sub-agent (a parent, or the launcher's role=subagent) has no pane by design and is its parent's.
         if (runsHost(t) && (t.parent || t.labels?.["herdr-chat.role"] !== "host")) continue;
         let why = null;
         if (!runsHost(t)) why = `${t.address} is a shell restored in chat ${chat}'s host's place`;
         else if (!chats.has(chat)) why = `orphan host ${t.address} (chat ${chat} has no pane)`;
         else {
-          if (!registries.has(chat)) registries.set(chat, await readRegistry(chat));
-          const host = registeredHost(registries.get(chat));
+          if (!registries.has(chat)) registries.set(chat, await readRegistry(chat, null));
+          const host = registeredHost(registries.get(chat), null);
           if (host && host.address !== t.address) why = `${t.address} is a second host of chat ${chat} (its registry names ${host.address})`;
         }
         if (!why) continue;
@@ -1045,7 +1050,7 @@ export default class HerdrChat extends View {
   }
 
   drop(paths, cx) {
-    if (machine() && paths.length) return this.sendToMachine(paths, cx);
+    if (this.machine && paths.length) return this.sendToMachine(paths, cx);
     this.placeFiles(paths, cx);
   }
 
@@ -1074,7 +1079,7 @@ export default class HerdrChat extends View {
   pasteToMachine(text, cx) {
     // The chip spins from the keypress on: at once with no text (an image, most likely), else after 250 ms
     // (pasting text, which needs no chip, is done by then). Taken away meanwhile, the paste is dropped.
-    const m = machine();
+    const m = this.machine;
     const wait = { path: null, size: null, label: "Pasted image", pending: true, note: `Sending to ${m}…` };
     const show = (cx) => {
       if (wait.settled) return;
@@ -1124,7 +1129,7 @@ export default class HerdrChat extends View {
   // Copies this machine's files to the chat's machine, with a chip that spins meanwhile (sending waits
   // for it, as for a paste), then places them there. A chip taken away meanwhile drops them.
   async sendToMachine(files, cx) {
-    const m = machine();
+    const m = this.machine;
     const cwd = this.cwd ?? this.store.state.cwd;
     if (!cwd) return this.flash(`The chat has no folder on ${m} to send files to yet`, cx);
     const chip = this.composer.addChip(null, { pending: true, label: `${files.length > 1 ? `${files.length} files` : baseName(files[0])}`, note: `Sending to ${m}…` });
@@ -1137,7 +1142,7 @@ export default class HerdrChat extends View {
     };
     try {
       const cfg = await readConfig();
-      const paths = await uploadFiles(cfg.hc, cwd, files);
+      const paths = await uploadFiles(cfg.hc, m, cwd, files);
       if (done()) this.placeFiles(paths, cx);
     } catch (e) {
       done();
@@ -1377,7 +1382,7 @@ export default class HerdrChat extends View {
     const place = this.findPlace();
     const provider = this.providerId();
     const chat = `c-${hexId(8)}`;
-    const hostEnv = props()?.hostEnv; // (E2E: the fake agent's scenario)
+    const hostEnv = this.props?.hostEnv; // (E2E: the fake agent's scenario)
     this.lastNewChat = chat;
     run("tab.new", { name: provider, ...(place?.space ? { space: place.space } : {}), mod: MOD,
       props: { chat, provider, ...(cwd ? { cwd } : {}), ...(session ? { session } : {}), ...(hostEnv ? { hostEnv } : {}) } });
@@ -1724,7 +1729,7 @@ export default class HerdrChat extends View {
   // An image or diagram, big, in a dialog over the window.
   enlarge(path, size, cx) {
     const rel = homeRel(path, appHome());
-    if (!rel && machine()) return this.enlargeFromMachine(path, size, cx);
+    if (!rel && this.machine) return this.enlargeFromMachine(path, size, cx);
     if (!rel) return this.flash("Can't show a file outside the app's folder", cx);
     const w = Math.min(1400, Math.max(320, (size?.w ?? 900) + 48));
     const h = Math.min(1000, Math.max(240, (size?.h ?? 600) + 80));
@@ -1737,18 +1742,18 @@ export default class HerdrChat extends View {
   // only files under the app's folder, so one is copied into data/herdr-chat/viewed/ first, once.
   enlargeFromMachine(path, size, cx) {
     let h = 0;
-    for (const ch of `${machine()}:${path}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    for (const ch of `${this.machine}:${path}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     const ext = (/\.[a-z0-9]{1,5}$/i.exec(path)?.[0] ?? ".png").toLowerCase();
     const local = `${stateDir()}/viewed/${h.toString(16)}${ext}`;
     const fetched = (this.fetched ??= new Set());
     if (fetched.has(local)) return this.enlarge(local, size, cx);
     cx.spawn(async (cx) => {
       try {
-        await fetchFile((await readConfig()).hc, path, local);
+        await fetchFile((await readConfig()).hc, this.machine, path, local);
         fetched.add(local);
         this.enlarge(local, size, cx);
       } catch (e) {
-        this.flash(`Can't show ${baseName(path)} from ${machine()}: ${message(e)}`, cx);
+        this.flash(`Can't show ${baseName(path)} from ${this.machine}: ${message(e)}`, cx);
       }
     });
   }
@@ -1784,7 +1789,7 @@ export default class HerdrChat extends View {
 
   // A file a tool touched, in an editor (files.js).
   openFile(path, line, cx) {
-    if (machine()) return this.flash(`Opening files isn't available yet in a chat on another machine (${machine()}): ${path}`, cx);
+    if (this.machine) return this.flash(`Opening files isn't available yet in a chat on another machine (${this.machine}): ${path}`, cx);
     const me = this.myPane();
     // Absolute: /…, or C:\… on Windows. A network path (\\server\…) is refused in openFile.
     const abs = this.absPath(path);
@@ -2032,7 +2037,7 @@ export default class HerdrChat extends View {
   startHandoff(mode, name, cx, utilityArgv, input) {
     if (this.sub) return this.flash(`/${name} isn't available in a sub-agent's chat: its parent drives this session (/transcript shows the host's terminal)`, cx);
     if (this.handoff) return this.flash(`${this.providerName()}'s terminal is already open`, cx);
-    if (machine()) return this.flash(`/${name} isn't available yet in a chat on another machine (${machine()})`, cx);
+    if (this.machine) return this.flash(`/${name} isn't available yet in a chat on another machine (${this.machine})`, cx);
     this.handoff = { mode, name, terminal: null, at: Date.now(), overlay: null };
     this.debug.mark();
     cx.spawn(async (cx) => {
@@ -2155,7 +2160,7 @@ export default class HerdrChat extends View {
     if (!c) return;
     cx.spawn(async (cx) => {
       try {
-        this.docPanes = modPanes(await readDoc(), MOD);
+        this.docPanes = modPanes(await readDoc(this.machine), MOD, this.machine);
       } catch {}
       const other = this.docPanes?.find((x) => x.props?.chat === c.chat && panes().some((p) => p.pane === x.pane));
       if (other) {
@@ -2198,7 +2203,7 @@ export default class HerdrChat extends View {
   }
 
   closePeek() {
-    const id = props()?.overlay;
+    const id = this.props?.overlay;
     if (id) closeOverlay(id);
   }
 
@@ -2208,22 +2213,22 @@ export default class HerdrChat extends View {
     const k = this.subTerm();
     const all = terminals();
     const parent = k?.parent ? all.find((t) => t.address === k.parent) : null;
-    const tabOf = (addr) => full(parent?.labels?.["herdr.tab"]) ?? panes().find((p) => p.terminal === addr)?.tab ?? null;
+    const tabOf = (addr) => full(parent?.labels?.["herdr.tab"], this.machine) ?? panes().find((p) => p.terminal === addr)?.tab ?? null;
     const ptab = parent ? tabOf(parent.address) : null;
-    const space = full(parent?.labels?.["herdr.space"]) ?? spaces().find((sp) => sp.tabs.some((x) => x.id === ptab))?.id ?? focused()?.space ?? null;
+    const space = full(parent?.labels?.["herdr.space"], this.machine) ?? spaces().find((sp) => sp.tabs.some((x) => x.id === ptab))?.id ?? focused()?.space ?? null;
     const name = k?.name || this.displayName();
     const provider = this.store.state.provider ?? this.conn.provider ?? this.provider ?? null;
     cx.spawn(async (cx) => {
       let open = null;
       try {
-        open = modPanes(await readDoc(), MOD).find((x) => x.props?.chat === this.chat && x.props?.subagent && panes().some((p) => p.pane === x.pane));
+        open = modPanes(await readDoc(this.machine), MOD, this.machine).find((x) => x.props?.chat === this.chat && x.props?.subagent && panes().some((p) => p.pane === x.pane));
       } catch {}
       if (open) {
         run("tab.select", { id: open.tab });
         run("pane.focus", { pane: open.pane });
       } else {
         run("tab.new", { name: name.length > 32 ? name.slice(0, 31) + "…" : name, ...(space ? { space } : {}), mod: MOD,
-          props: { chat: this.chat, subagent: this.sub, ...(provider ? { provider } : {}), ...(this.cwd ? { cwd: this.cwd } : {}), ...(machine() ? { machine: machine() } : {}) } });
+          props: { chat: this.chat, subagent: this.sub, ...(provider ? { provider } : {}), ...(this.cwd ? { cwd: this.cwd } : {}), ...(this.machine ? { machine: this.machine } : {}) } });
       }
       this.log(`open as tab: ${open ? `tab ${open.tab} already has it` : `new tab in ${space ?? "the focused space"}`}`);
       this.closePeek();
@@ -2266,7 +2271,7 @@ export default class HerdrChat extends View {
       return { items: r.items.map((x) => x.id), open, cards: groupCards(r, open, rows.children).map((x) => x.id) };
     };
     return {
-      chat: this.chat, cwd: this.cwd, props: props(), renders: this.renders ?? 0,
+      chat: this.chat, cwd: this.cwd, props: this.props, renders: this.renders ?? 0,
       sub: this.sub, peekMode: this.peekMode, subStatus: this.sub ? this.subStatus() : null, subState: this.subTerm()?.state ?? null,
       connection: { status: this.conn.status, error: this.conn.error, connects: this.conn.connects, autoStart: this.conn.autoStart, link: this.conn.link?.kind ?? null },
       seq: this.store.seq, snapshots: this.store.snapshots,
