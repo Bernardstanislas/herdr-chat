@@ -1,7 +1,7 @@
 import { appHome, exec, hc, readTextFile, terminals } from "herdr";
 import { openLink } from "./transport.js";
 import { DEFAULT_PROVIDER, MOD, PROVIDERS, message } from "./util.js";
-import { full, machine, onMachine } from "./machine.js";
+import { full, onMachine } from "./machine.js";
 
 export const stateDir = () => `${appHome()}/data/herdr-chat`;
 export const registryPath = (chat, dir = stateDir()) => `${dir}/chats/${chat}.json`;
@@ -63,8 +63,7 @@ const remotes = new Map(); // machine → Promise of its setup
  * `ssh` (the ssh destination for the host's port, default the machine's name), `host`, `node`, `hc`,
  * `stateDir`, and `<provider>.command`. A failed lookup is tried again next time.
  */
-export async function remoteSetup(cfg = null) {
-  const m = machine();
+export async function remoteSetup(m, cfg = null) {
   if (!m) return null;
   cfg ??= await readConfig();
   const over = cfg.machines?.[m] && typeof cfg.machines[m] === "object" ? cfg.machines[m] : {};
@@ -87,17 +86,17 @@ export async function remoteSetup(cfg = null) {
   };
 }
 
-/** Where the chat's host keeps its registry: this app's data, or the host's default on the chat's machine. */
-export async function chatStateDir() {
-  if (!machine()) return stateDir();
-  const r = await remoteSetup();
+/** Where the chat's host keeps its registry: this app's data, or the host's default on machine `m`. */
+export async function chatStateDir(m) {
+  if (!m) return stateDir();
+  const r = await remoteSetup(m);
   if (!r?.stateDir) throw new Error(`no home on ${r?.machine}`);
   return r.stateDir;
 }
 
-export async function readRegistry(chat) {
+export async function readRegistry(chat, m) {
   try {
-    const text = await readTextFile(registryPath(chat, await chatStateDir()), onMachine());
+    const text = await readTextFile(registryPath(chat, await chatStateDir(m)), onMachine(m));
     return text ? JSON.parse(text) : null;
   } catch {
     return null;
@@ -125,8 +124,8 @@ export function runsHost(t) {
 // (host/claim.ts), and only that host writes the registry, so a terminal that
 // only carries the chat's label (a second host from before that, one that is
 // starting or refusing) is not it. new-chat/update.js pairs them the same way.
-export function registeredHost(entry) {
-  const a = full(entry?.terminal); // the host's own address, in its machine's core
+export function registeredHost(entry, m) {
+  const a = full(entry?.terminal, m); // the host's own address, in its machine's core
   return (a && terminals().find((t) => t.address === a && t.state === "live" && runsHost(t) && t.labels?.["herdr-chat.chat"] === entry.chat)) || null;
 }
 
@@ -153,7 +152,7 @@ const START_MAX = 60000;
 export class NotTaken extends Error {}
 
 export class Connection {
-  // opts: {chat, cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
+  // opts: {chat, machine (machine.js machineOf: null for this one), cwd, attachOnly (never start a host), place: () => ({space, tab}) | null (a host starts only once the chat's tab is known), session, hostEnv, handOver ({pid, model, thinking} | null), onRecord(rec, cx), onChange(cx), log}
   constructor(opts) {
     this.o = opts;
     this.status = "connecting"; // connecting | starting | connected | reconnecting | stopped | failed
@@ -182,7 +181,7 @@ export class Connection {
 
   /** The chat's host terminal (the registry's, as of the last connection attempt), while it runs; null otherwise. */
   hostTerminal() {
-    return registeredHost(this.entry);
+    return registeredHost(this.entry, this.o.machine);
   }
 
   /** Whether a host this connection started may still become the chat's (not in the registry or terminals() yet). */
@@ -191,7 +190,7 @@ export class Connection {
     if (!s) return false;
     const age = Date.now() - s.at;
     if (age < START_GRACE) return true;
-    const runs = !s.address || terminals().some((t) => t.address === full(s.address) && t.state === "live" && runsHost(t));
+    const runs = !s.address || terminals().some((t) => t.address === full(s.address, this.o.machine) && t.state === "live" && runsHost(t));
     return runs && age < START_MAX;
   }
 
@@ -238,7 +237,7 @@ export class Connection {
 
   // One connection attempt and, when it works, its whole read loop.
   async once(cx) {
-    const entry = await readRegistry(this.o.chat);
+    const entry = await readRegistry(this.o.chat, this.o.machine);
     this.entry = entry;
     if (!entry?.port || !entry?.pid) {
       await this.ensureHost(cx, entry);
@@ -246,7 +245,7 @@ export class Connection {
     }
     let link;
     try {
-      link = await openLink(entry, machine() ? (await remoteSetup())?.ssh : null);
+      link = await openLink(entry, this.o.machine ? (await remoteSetup(this.o.machine))?.ssh : null);
     } catch (e) {
       await this.ensureHost(cx, entry);
       return;
@@ -331,7 +330,7 @@ export class Connection {
     // A chat on another machine (machine.js) runs that machine's host, node, hc and agent.
     let remote = null;
     try {
-      remote = await remoteSetup(cfg);
+      remote = await remoteSetup(this.o.machine, cfg);
     } catch (e) {
       this.started = null;
       this.set("failed", message(e), cx);
