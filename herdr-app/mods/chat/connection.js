@@ -35,7 +35,9 @@ export async function readConfig() {
     };
   };
   // `"cost": false` hides the cost (the footer's and each run's), `"limits": false` the usage limits chip (README "Configuration").
-  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent };
+  return { host: cfg.host ?? null, node: cfg.node ?? null, hc: cfg.hc ?? null, version: cfg.version ?? null, build: cfg.build ?? null, installedAt: cfg.installedAt ?? null, showCost: mine.cost !== false, showLimits: mine.limits !== false, agent,
+    // `dictation.command`: the program that listens (dictation.js), a path or an argv.
+    dictation: mine.dictation && typeof mine.dictation === "object" && !Array.isArray(mine.dictation) ? list(mine.dictation.command) : null };
 }
 
 export async function readRegistry(chat) {
