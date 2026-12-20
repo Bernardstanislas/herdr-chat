@@ -1840,12 +1840,19 @@ export default class HerdrChat extends View {
   }
 
   // ⌘C anywhere in the chat (selection.js selectedText): the text selected in its prose, even with the keyboard
-  // in the composer. Text selected in the composer while it has the keyboard is the field's own copy (the
-  // key goes on to it). With nothing selected nothing happens: going on, the key reached the app's
+  // in the composer. Text selected in the composer while it has the keyboard is copied here, as the field's own
+  // copy would: passed on (cx.propagate), the key doesn't reach the field's copy, Herdr takes the action for
+  // an unknown command. With nothing selected nothing happens: going on, the key reached the app's
   // terminal.copy, an error with no terminal.
   selCopy(cx) {
     const r = this.composer.focused ? this.composer.ta.selected_range() : null;
-    if (r && r.start !== r.end) return cx.propagate();
+    if (r && r.start !== r.end) {
+      const field = this.composer.ta.value().slice(Math.min(r.start, r.end), Math.max(r.start, r.end)); // UTF-16, as JS strings
+      cx.write_to_clipboard(field);
+      this.lastCopy = { id: "composer", len: field.length, text: field.slice(0, 500) };
+      this.debug.mark();
+      return;
+    }
     const text = selectedText();
     if (!text) return;
     cx.write_to_clipboard(text);
